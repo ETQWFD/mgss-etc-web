@@ -1,0 +1,1 @@
+{"type":"Image","props":{"y":25,"x":50,"width":50,"presetID":1,"pivotY":25,"pivotX":50,"name":"GM","isPresetRoot":true,"height":50},"compId":519,"child":[{"type":"Text","props":{"y":25,"x":24.5,"width":51,"text":"GM","presetID":2,"pivotY":15,"pivotX":26,"height":29,"fontSize":30,"color":"#ffffff","runtime":"Laya.Text"},"compId":520}],"loadList":[],"loadList3D":[]}

@@ -1,0 +1,879 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * 猛鬼宿舍 ETC 真实局域网联机内核（内嵌 Node.js 运行）
+ * - 仅使用 Node 内置模块（http / net / dgram / os），无任何 npm 依赖
+ * - 房主即服务端：TCP 大厅 + 状态快照（20Hz） + UDP 局域网房间发现
+ * - 最多 6 名真人（房主占 1 名），其余槽位由游戏内 AI 补位；猎梦者固定为 AI
+ * - 本文件同时供 PC Electron 主进程和 Android libnode 加载
+ *
+ * 端口：控制 HTTP 127.0.0.1:45911；对局 TCP 0.0.0.0:45912；发现 UDP 0.0.0.0:45913
+ * 可用命令行参数 --ctrl / --game / --disc 覆盖（测试/多实例用）。
+ */
+
+const http = require('http');
+const net = require('net');
+const dgram = require('dgram');
+const os = require('os');
+
+const MAX_MEMBERS = 6;
+const PROTOCOL_VERSION = 1;
+
+function parseArgs(argv) {
+  const out = {};
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--ctrl' && argv[i + 1]) out.ctrlPort = Number(argv[++i]);
+    else if (a === '--game' && argv[i + 1]) out.gamePort = Number(argv[++i]);
+    else if (a === '--disc' && argv[i + 1]) out.discPort = Number(argv[++i]);
+  }
+  return out;
+}
+
+function safeJsonParse(s, fallback) {
+  try { return JSON.parse(s); } catch (e) { return fallback; }
+}
+
+function nowMs() { return Date.now(); }
+
+function localIPv4List() {
+  const cand = [];
+  try {
+    const ifs = os.networkInterfaces();
+    for (const name of Object.keys(ifs)) {
+      for (const it of ifs[name] || []) {
+        if (it && (it.family === 'IPv4' || it.family === 4) && !it.internal && it.address) {
+          let score = 0;
+          const nm = String(name || '');
+          if (/^(wlan|wifi|wi-fi|swlan|ap|wl)/i.test(nm)) score += 60;
+          else if (/^(eth|en|ethernet|以太|本地连接|wlp)/i.test(nm)) score += 50;
+          else if (/^(br|bridge|veth|bond)/i.test(nm)) score += 20;
+          if (/^(rmnet|ccmni|pdp|wwan|tun|tap|ppp|dummy|sit|ip6|clat)/i.test(nm)) score -= 120;
+          const seg = String(it.address).split('.');
+          if (seg.length === 4) {
+            const a = Number(seg[0]), b = Number(seg[1]);
+            if (a === 192 && b === 168) score += 15;
+            else if (a === 10) score += 12;
+            else if (a === 172 && b >= 16 && b <= 31) score += 12;
+            else if (a === 169 && b === 254) score -= 60;
+          }
+          cand.push({ address: it.address, score: score });
+        }
+      }
+    }
+  } catch (e) {}
+  cand.sort(function (a, b) { return b.score - a.score; });
+  const out = [];
+  for (const c of cand) { if (out.indexOf(c.address) < 0) out.push(c.address); }
+  if (!out.length) out.push('127.0.0.1');
+  return out;
+}
+
+function makeCode() {
+  return String(10000 + Math.floor(Math.random() * 90000));
+}
+
+function makeDefaultName(prefix) {
+  return (prefix || '玩家') + String(1000 + Math.floor(Math.random() * 9000)).slice(-3);
+}
+
+function startLanCore(optsIn) {
+  const opts = Object.assign({
+    ctrlPort: Number(process.env.ETC_LAN_CTRL_PORT || 45911),
+    gamePort: Number(process.env.ETC_LAN_GAME_PORT || 45912),
+    discPort: Number(process.env.ETC_LAN_DISC_PORT || 45913),
+    quiet: false
+  }, optsIn || {});
+
+  const S = {
+    mode: 'idle',           // idle | host | client
+    phase: 'idle',          // idle | lobby | playing | error
+    code: '',
+    hostId: 'host',
+    myId: '',
+    myName: '',
+    hostName: '',
+    error: '',
+    members: [],            // [{id,name,host,ready,slot}] (host 端为准)
+    start: null,            // {seq, startedAt, map, mode, hostId, humans:[{id,name,slot,vuh}]}
+    seq: 0,
+    snapSeq: 0,
+    players: {},            // host 端聚合的最新玩家状态 id -> state
+    world: { ghost: null, rooms: {}, ais: [], humans: [] },
+    sseClients: new Set(),
+    evSeq: 0,
+    evLog: [],              // [{seq, data}] 供 Android 原生桥 HTTP 轮询（不依赖 SSE/代理）
+    tcpClients: new Map(),  // id -> { socket, id, name, alive }
+    tcpServer: null,
+    udpServer: null,
+    clientSocket: null,
+    clientConnecting: false,
+    hostInfo: null,
+    tickTimer: null,
+    nextClientId: 1,
+    serverStartedAt: 0,
+    logs: []
+  };
+
+  function log() {
+    const line = '[lan_core ' + new Date().toISOString().slice(11, 19) + '] ' +
+      Array.prototype.slice.call(arguments).map(function (x) { return typeof x === 'string' ? x : JSON.stringify(x); }).join(' ');
+    if (!opts.quiet) { try { console.log(line); } catch (e) {} }
+    S.logs.push(line);
+    if (S.logs.length > 200) S.logs.shift();
+  }
+
+  function myLocalIp() {
+    const ips = localIPv4List();
+    return ips[0] || '127.0.0.1';
+  }
+
+  function roomSnapshot() {
+    let myId = S.myId;
+    if (S.mode === 'host') myId = 'host';
+    return {
+      v: PROTOCOL_VERSION,
+      mode: S.mode,
+      phase: S.phase,
+      code: S.code,
+      myId: myId,
+      myName: S.myName,
+      hostId: S.mode === 'host' ? 'host' : (S.hostInfo && S.hostInfo.hostId) || 'host',
+      hostName: S.hostName,
+      host: S.mode === 'host' ? myLocalIp() : (S.hostInfo && S.hostInfo.host) || '',
+      port: S.mode === 'host' ? opts.gamePort : (S.hostInfo && S.hostInfo.port) || 0,
+      members: S.members.map(function (m) { return Object.assign({}, m); }),
+      maxMembers: MAX_MEMBERS,
+      start: S.start,
+      error: S.error,
+      localIps: myLocalIp() === '127.0.0.1' ? [] : localIPv4List().filter(function (x) { return x !== '127.0.0.1'; })
+    };
+  }
+
+  function pushSse(obj) {
+    let js;
+    try { js = JSON.stringify(obj); } catch (e) { return; }
+    S.evSeq++;
+    S.evLog.push({ seq: S.evSeq, data: js });
+    if (S.evLog.length > 600) S.evLog.splice(0, S.evLog.length - 600);
+    const payload = 'data: ' + js + '\n\n';
+    for (const res of Array.from(S.sseClients)) {
+      try { res.write(payload); } catch (e) { S.sseClients.delete(res); }
+    }
+  }
+
+  function broadcastRoom() {
+    const snap = roomSnapshot();
+    pushSse({ type: 'roomState', room: snap });
+    for (const c of S.tcpClients.values()) sendLine(c.socket, { type: 'roomState', room: snap });
+  }
+
+  function sendLine(sock, obj) {
+    if (!sock || sock.destroyed) return;
+    try { sock.write(JSON.stringify(obj) + '\n'); } catch (e) {}
+  }
+
+  function broadcastTcp(obj) {
+    for (const c of S.tcpClients.values()) sendLine(c.socket, obj);
+  }
+
+  function setError(msg, pushNow) {
+    S.error = msg || '';
+    if (S.mode === 'client' || S.mode === 'host') {
+      if (pushNow !== false) pushSse({ type: 'error', error: S.error, room: roomSnapshot() });
+    }
+  }
+
+  // ---------------- host: UDP discovery ----------------
+  function startHostUdp() {
+    stopHostUdp();
+    try {
+      const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      S.udpServer = udp;
+      udp.on('error', function (e) { log('udp error', e.message); });
+      udp.on('message', function (buf, rinfo) {
+        try {
+          const msg = safeJsonParse(buf.toString('utf8'), null);
+          if (!msg || msg.t !== 'discover') return;
+          if (msg.code && String(msg.code) !== S.code) return;
+          if (S.mode !== 'host' || S.phase === 'idle') return;
+          const reply = {
+            t: 'room',
+            v: PROTOCOL_VERSION,
+            code: S.code,
+            hostName: S.hostName,
+            hostId: 'host',
+            members: S.members.length,
+            maxMembers: MAX_MEMBERS,
+            tcpPort: opts.gamePort,
+            host: myLocalIp(),
+            ips: localIPv4List()
+          };
+          const data = Buffer.from(JSON.stringify(reply));
+          udp.send(data, rinfo.port, rinfo.address, function () {});
+        } catch (e) {}
+      });
+      udp.bind(opts.discPort, '0.0.0.0', function () {
+        try { udp.setBroadcast(true); } catch (e) {}
+        log('host discovery udp ready', opts.discPort);
+      });
+    } catch (e) { log('startHostUdp failed', e.message); }
+  }
+
+  function stopHostUdp() {
+    if (S.udpServer) { try { S.udpServer.close(); } catch (e) {} S.udpServer = null; }
+  }
+
+  // ---------------- host: TCP server ----------------
+  function startHostTcp() {
+    stopHostTcp();
+    const srv = net.createServer(function (sock) {
+      sock.setNoDelay(true);
+      sock.setKeepAlive(true, 4000);
+      let buf = '';
+      let client = null; // {id,name,socket}
+      let closed = false;
+
+      function cleanup() {
+        if (closed) return;
+        closed = true;
+        if (client) {
+          const id = client.id;
+          const ent = S.tcpClients.get(id);
+          if (ent) S.tcpClients.delete(id);
+          const wasPlaying = S.phase === 'playing';
+          const before = S.members.length;
+          S.members = S.members.filter(function (m) { return m.id !== id; });
+          delete S.players[id];
+          if (S.members.length !== before) {
+            // v35: 对局中有人离开也要广播最新成员表，并通知所有人把该席位转为 AI 托管。
+            broadcastRoom();
+            if (wasPlaying) {
+              const ev = { type: 'evt', from: id, kind: 'playerLeft', data: { id: id, name: client.name } };
+              pushSse(ev); broadcastTcp(ev);
+            }
+          }
+          log('client disconnected', id);
+        }
+      }
+
+      sock.on('data', function (chunk) {
+        buf += chunk.toString('utf8');
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          const msg = safeJsonParse(line, null);
+          if (!msg) continue;
+          if (!client) {
+            if (msg.type === 'hello') {
+              if (S.mode !== 'host' || S.phase !== 'lobby' || S.members.length >= MAX_MEMBERS) {
+                sendLine(sock, { type: 'error', error: S.mode !== 'host' ? '房主房间已关闭' : (S.phase !== 'lobby' ? '对局已开始，无法加入' : '房间已满（最多 6 人）') });
+                try { sock.end(); } catch (e) {}
+                return;
+              }
+              const id = 'p' + (S.nextClientId++);
+              const name = String(msg.name || ('玩家' + id)).slice(0, 16);
+              client = { id: id, name: name, socket: sock };
+              S.tcpClients.set(id, client);
+              const member = { id: id, name: name, host: false, ready: false, slot: S.members.length };
+              S.members.push(member);
+              log('client joined', id, name);
+              sendLine(sock, { type: 'welcome', id: id, room: roomSnapshot(), serverTime: nowMs() });
+              broadcastRoom();
+            }
+            continue;
+          }
+          // message from joined client
+          if (msg.type === 'ready') {
+            const m = S.members.find(function (x) { return x.id === client.id; });
+            if (m) { m.ready = !!msg.ready; broadcastRoom(); }
+          } else if (msg.type === 'signal') {
+            handleSignal(client.id, msg.payload || msg);
+          } else if (msg.type === 'leave') {
+            try { sock.end(); } catch (e) {}
+            cleanup();
+          } else if (msg.type === 'ping') {
+            sendLine(sock, { type: 'pong', t: msg.t });
+          }
+        }
+      });
+      sock.on('error', function () { cleanup(); });
+      sock.on('close', function () { cleanup(); });
+      sock.on('end', function () { cleanup(); });
+    });
+    S.tcpServer = srv;
+    srv.on('error', function (e) { log('tcp server error', e.message); });
+    srv.listen(opts.gamePort, '0.0.0.0', function () {
+      S.serverStartedAt = nowMs();
+      log('host tcp ready', opts.gamePort);
+    });
+  }
+
+  function stopHostTcp() {
+    for (const c of S.tcpClients.values()) { try { c.socket.destroy(); } catch (e) {} }
+    S.tcpClients.clear();
+    if (S.tcpServer) { try { S.tcpServer.close(); } catch (e) {} S.tcpServer = null; }
+  }
+
+  // ---------------- host: incoming game signal ----------------
+  function handleSignal(fromId, payload) {
+    if (!payload || typeof payload !== 'object') return;
+    const kind = payload.kind || payload.type;
+    if (kind === 'player') {
+      if (payload.data && typeof payload.data === 'object') {
+        S.players[fromId] = payload.data;
+      }
+    } else if (kind === 'world') {
+      if (fromId === 'host' && payload.data && typeof payload.data === 'object') {
+        const d = payload.data;
+        if (d.ghost) S.world.ghost = d.ghost;
+        if (d.rooms && typeof d.rooms === 'object') S.world.rooms = d.rooms;
+        if (Array.isArray(d.ais)) S.world.ais = d.ais;
+        if (Array.isArray(d.humans)) S.world.humans = d.humans;
+        if (Array.isArray(d.blocks)) S.world.blocks = d.blocks;
+      }
+    } else if (kind === 'evt') {
+      const ev = { type: 'evt', from: fromId, kind: payload.name || payload.evt || 'event', data: payload.data || {} };
+      pushSse(ev);
+      broadcastTcp(ev);
+    } else if (kind === 'syncNow') {
+      pushSnapshotNow();
+    }
+  }
+
+  function pushSnapshotNow() {
+    if (S.mode !== 'host' || S.phase !== 'playing') return;
+    S.snapSeq++;
+    const snap = {
+      type: 'snapshot',
+      seq: S.snapSeq,
+      t: nowMs(),
+      players: S.players,
+      world: S.world,
+      humans: S.start ? S.start.humans : []
+    };
+    pushSse(snap);
+    for (const c of S.tcpClients.values()) sendLine(c.socket, snap);
+  }
+
+  function startHostTick() {
+    stopHostTick();
+    S.tickTimer = setInterval(function () {
+      if (S.mode !== 'host' || S.phase !== 'playing') return;
+      pushSnapshotNow();
+      // 心跳给 TCP 客户端，清理死连接
+      for (const c of S.tcpClients.values()) {
+        if (c.socket.destroyed) continue;
+        try { c.socket.write(':ping\n'); } catch (e) {}
+      }
+    }, 50); // 20Hz 固定快照
+  }
+
+  function stopHostTick() {
+    if (S.tickTimer) { clearInterval(S.tickTimer); S.tickTimer = null; }
+  }
+
+  // ---------------- host control ----------------
+  function hostRoom(name) {
+    leaveAll(false);
+    S.mode = 'host';
+    S.phase = 'lobby';
+    S.error = '';
+    S.code = makeCode();
+    S.myId = 'host';
+    S.hostId = 'host';
+    S.myName = String(name || makeDefaultName('房主')).slice(0, 16);
+    S.hostName = S.myName;
+    S.members = [{ id: 'host', name: S.myName, host: true, ready: true, slot: 0 }];
+    S.start = null;
+    S.players = {};
+    S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
+    S.hostInfo = { host: myLocalIp(), port: opts.gamePort, hostId: 'host' };
+    S.nextClientId = 1;
+    startHostTcp();
+    startHostUdp();
+    startHostTick();
+    const snap = roomSnapshot();
+    log('room created', S.code, S.myName);
+    pushSse({ type: 'roomState', room: snap });
+    return snap;
+  }
+
+  function hostReadyAll() {
+    return S.members.every(function (m) { return m.host || m.ready; });
+  }
+
+  function hostStart() {
+    if (S.mode !== 'host') return { ok: false, error: '只有房主可以开始对局' };
+    if (S.phase !== 'lobby') return { ok: false, error: '当前不在大厅阶段' };
+    if (!hostReadyAll()) {
+      const waiting = S.members.filter(function (m) { return !m.host && !m.ready; }).map(function (m) { return m.name; });
+      return { ok: false, error: '还有玩家未准备：' + waiting.join('、') };
+    }
+    // 槽位按加入顺序：房主 0，其他 1..n-1；每个真人一个固定房间 vuh = slot
+    S.members.forEach(function (m, idx) { m.slot = idx; });
+    const humans = S.members.map(function (m) {
+      return { id: m.id, name: m.name, slot: m.slot, vuh: m.slot };
+    });
+    const start = {
+      seq: Math.max(nowMs(), ((S.start && S.start.seq) || 0) + 1),
+      startedAt: nowMs(),
+      map: 0,
+      mode: 'normal',
+      hostId: 'host',
+      hostName: S.hostName,
+      code: S.code,
+      humans: humans
+    };
+    S.start = start;
+    S.phase = 'playing';
+    S.players = {};
+    S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
+    S.snapSeq = 0;
+    log('match started', S.code, humans.map(function (h) { return h.name + '->' + h.vuh; }).join(','));
+    const snap = roomSnapshot();
+    pushSse({ type: 'start', start: start, room: snap });
+    pushSse({ type: 'roomState', room: snap });
+    for (const c of S.tcpClients.values()) {
+      sendLine(c.socket, { type: 'start', start: start, room: snap });
+      sendLine(c.socket, { type: 'roomState', room: snap });
+    }
+    return { ok: true, start: start, room: snap };
+  }
+
+  function returnToLobby() {
+    if (S.mode !== 'host') return { ok: false, error: '只有房主可以返回大厅' };
+    if (S.phase !== 'playing') return { ok: true, room: roomSnapshot() };
+    S.phase = 'lobby';
+    S.start = null;
+    S.players = {};
+    S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
+    S.snapSeq = 0;
+    S.error = '';
+    S.members.forEach(function (m) { if (!m.host) m.ready = false; });
+    broadcastRoom();
+    log('returned to lobby', S.code);
+    return { ok: true, room: roomSnapshot() };
+  }
+
+  function leaveAll(push) {
+    stopHostTick();
+    stopHostUdp();
+    stopHostTcp();
+    if (S.clientSocket) { try { S.clientSocket.destroy(); } catch (e) {} S.clientSocket = null; }
+    S.mode = 'idle';
+    S.phase = 'idle';
+    S.code = '';
+    S.error = '';
+    S.members = [];
+    S.start = null;
+    S.players = {};
+    S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
+    S.myId = '';
+    S.hostId = 'host';
+    S.hostInfo = null;
+    S.snapSeq = 0;
+    if (push !== false) pushSse({ type: 'roomState', room: roomSnapshot() });
+  }
+
+  // ---------------- client: discovery / join ----------------
+  function discoverRooms(queryCode, timeoutMs) {
+    return new Promise(function (resolve) {
+      const found = new Map();
+      let sock;
+      let finished = false;
+      const nonce = 'd' + nowMs() + Math.floor(Math.random() * 100000);
+      function finish() {
+        if (finished) return;
+        finished = true;
+        try { sock.close(); } catch (e) {}
+        resolve(Array.from(found.values()));
+      }
+      try {
+        sock = dgram.createSocket({ type: 'udp4' });
+        sock.on('error', function () { finish(); });
+        sock.on('message', function (buf, rinfo) {
+          const msg = safeJsonParse(buf.toString('utf8'), null);
+          if (!msg || msg.t !== 'room') return;
+          if (queryCode && String(msg.code) !== String(queryCode)) return;
+          const key = String(msg.code || '') + ':' + (msg.tcpPort || '') + ':' + String(msg.hostName || '');
+          const host = rinfo.address || msg.host || '';
+          const prev = found.get(key);
+          const next = {
+            code: String(msg.code || ''),
+            hostName: String(msg.hostName || ''),
+            members: Number(msg.members) || 0,
+            maxMembers: Number(msg.maxMembers) || MAX_MEMBERS,
+            tcpPort: Number(msg.tcpPort) || 0,
+            host: host,
+            ips: Array.isArray(msg.ips) ? msg.ips : [],
+            addr: rinfo.address || ''
+          };
+          // 同一房间经 127.0.0.1 和局域网网卡会各回一条：按 房号+端口+房主昵称 去重，优先保留局域网地址
+          if (!prev || (prev.addr === '127.0.0.1' && rinfo.address !== '127.0.0.1')) found.set(key, next);
+        });
+        sock.bind(0, '0.0.0.0', function () {
+          const req = Buffer.from(JSON.stringify({ t: 'discover', code: queryCode || '', nonce: nonce }));
+          const targets = new Set(['127.0.0.1', '255.255.255.255']);
+          try {
+            const ifs = os.networkInterfaces();
+            for (const name of Object.keys(ifs)) {
+              for (const it of ifs[name] || []) {
+                if (it && it.family === 'IPv4' && !it.internal && it.address) {
+                  targets.add(it.address);
+                  const seg = String(it.address).split('.');
+                  if (seg.length === 4) targets.add(seg[0] + '.' + seg[1] + '.' + seg[2] + '.255');
+                }
+              }
+            }
+          } catch (e) {}
+          try { sock.setBroadcast(true); } catch (e) {}
+          for (const t of targets) {
+            try { sock.send(req, opts.discPort, t, function () {}); } catch (e) {}
+          }
+        });
+      } catch (e) { finish(); return; }
+      setTimeout(finish, timeoutMs || 900);
+    });
+  }
+
+  function joinClient(payload, done) {
+    const name = String(payload.name || makeDefaultName('玩家')).slice(0, 16);
+    const code = String(payload.code || '').replace(/[^0-9]/g, '').slice(0, 5);
+    function connectWith(info) {
+      leaveAll(false);
+      S.mode = 'client';
+      S.phase = 'lobby';
+      S.myName = name;
+      S.code = String(info.code || code);
+      S.hostName = info.hostName || '';
+      S.error = '';
+      S.hostInfo = { host: info.host, port: info.port || info.tcpPort, hostId: info.hostId || 'host', code: S.code };
+      S.members = [];
+      S.start = null;
+      S.players = {};
+      S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
+      connectClientSocket(info.host, info.port || info.tcpPort, name, done);
+    }
+    if (payload.host && payload.port) {
+      connectWith({ host: payload.host, port: Number(payload.port), code: code, hostName: payload.hostName || '' });
+      return;
+    }
+    discoverRooms(code, 1000).then(function (list) {
+      if (!list.length) {
+        if (code) {
+          done({ ok: false, error: '未找到房号 ' + code + ' 的房间：请确认同一 Wi-Fi、房主已创建房间且未开 AP 隔离' });
+        } else {
+          done({ ok: false, error: '附近没有发现房间：请确认同一 Wi-Fi 且房主已创建房间', hosts: [] });
+        }
+        return;
+      }
+      const info = list[0];
+      connectWith({ host: info.host, port: info.tcpPort, code: info.code, hostName: info.hostName, hostId: 'host' });
+    }).catch(function (e) { done({ ok: false, error: '搜索房间失败：' + (e && e.message ? e.message : e) }); });
+  }
+
+  function connectClientSocket(host, port, name, done) {
+    let settled = false;
+    let buf = '';
+    function finish(res) {
+      if (settled) return;
+      settled = true;
+      if (done) { try { done(res); } catch (e) {} }
+    }
+    let sock;
+    try { sock = net.connect({ host: host, port: Number(port) }); } catch (e) {
+      finish({ ok: false, error: '连接房主失败：' + e.message });
+      return;
+    }
+    S.clientSocket = sock;
+    sock.setNoDelay(true);
+    sock.setKeepAlive(true, 4000);
+    const timer = setTimeout(function () {
+      if (!settled) {
+        try { sock.destroy(); } catch (e) {}
+        S.mode = 'idle'; S.phase = 'idle'; S.clientSocket = null;
+        finish({ ok: false, error: '连接房主超时：请检查同一 Wi-Fi 或房主是否已解散房间' });
+      }
+    }, 3500);
+    sock.on('connect', function () {
+      sendLine(sock, { type: 'hello', name: name, v: PROTOCOL_VERSION });
+    });
+    sock.on('data', function (chunk) {
+      buf += chunk.toString('utf8');
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line || line[0] === ':') continue;
+        const msg = safeJsonParse(line, null);
+        if (!msg) continue;
+        if (msg.type === 'welcome') {
+          S.myId = msg.id || '';
+          S.members = (msg.room && msg.room.members) || [];
+          S.start = (msg.room && msg.room.start) || null;
+          S.phase = (msg.room && msg.room.phase) || 'lobby';
+          S.code = (msg.room && msg.room.code) || S.code;
+          S.hostName = (msg.room && msg.room.hostName) || S.hostName;
+          if (msg.room && msg.room.hostId) S.hostInfo.hostId = msg.room.hostId;
+          const snap = roomSnapshot();
+          pushSse({ type: 'roomState', room: snap });
+          clearTimeout(timer);
+          finish({ ok: true, room: snap });
+        } else if (msg.type === 'roomState') {
+          if (msg.room) {
+            S.members = msg.room.members || [];
+            S.phase = msg.room.phase || S.phase;
+            S.code = msg.room.code || S.code;
+            S.hostName = msg.room.hostName || S.hostName;
+            S.start = msg.room.start || S.start;
+          }
+          pushSse({ type: 'roomState', room: roomSnapshot() });
+        } else if (msg.type === 'start') {
+          S.start = msg.start || S.start;
+          S.phase = 'playing';
+          S.players = {};
+          S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
+          pushSse({ type: 'start', start: S.start, room: roomSnapshot() });
+        } else if (msg.type === 'snapshot') {
+          pushSse(msg);
+        } else if (msg.type === 'evt') {
+          pushSse(msg);
+        } else if (msg.type === 'error') {
+          S.error = msg.error || '房间错误';
+          pushSse({ type: 'error', error: S.error });
+          if (!settled) {
+            clearTimeout(timer);
+            try { sock.destroy(); } catch (eErrSock) {}
+            if (S.clientSocket === sock) S.clientSocket = null;
+            S.mode = 'idle'; S.phase = 'idle'; S.members = []; S.start = null; S.myId = '';
+            finish({ ok: false, error: S.error });
+          }
+        }
+      }
+    });
+    function onDown(err) {
+      clearTimeout(timer);
+      const wasMode = S.mode;
+      const wasPhase = S.phase;
+      if (S.clientSocket === sock) S.clientSocket = null;
+      if (!settled) {
+        S.mode = 'idle'; S.phase = 'idle'; S.members = []; S.start = null; S.myId = '';
+        finish({ ok: false, error: '连接房主失败：' + (err && err.message ? err.message : '房主可能已关闭房间') });
+        return;
+      }
+      if (wasMode === 'client' && S.myId) {
+        S.mode = 'idle'; S.phase = 'idle'; S.members = []; S.start = null; S.error = '与房主的连接已断开'; S.myId = '';
+        pushSse({ type: 'roomState', room: roomSnapshot() });
+        pushSse({ type: 'error', error: S.error });
+        pushSse({ type: 'evt', kind: 'disconnected', data: {} });
+      }
+    }
+    sock.on('error', function (e) { onDown(e); });
+    sock.on('close', function () { onDown(null); });
+  }
+
+  // ---------------- client control ----------------
+  function clientSend(obj) {
+    if (!S.clientSocket || S.clientSocket.destroyed) return false;
+    try { sendLine(S.clientSocket, obj); return true; } catch (e) { return false; }
+  }
+
+  // ---------------- HTTP control API ----------------
+  function respondJson(res, code, obj) {
+    let body;
+    try { body = JSON.stringify(obj); } catch (e) { body = JSON.stringify({ ok: false, error: 'serialize failed' }); }
+    const buf = Buffer.from(body, 'utf8');
+    res.writeHead(code, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': buf.length,
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Cache-Control': 'no-store'
+    });
+    res.end(buf);
+  }
+
+  function handleCmd(body, res) {
+    const cmd = body && body.cmd;
+    if (!cmd) return respondJson(res, 400, { ok: false, error: 'missing cmd' });
+    if (cmd === 'host') {
+      const snap = hostRoom(body.name);
+      return respondJson(res, 200, { ok: true, room: snap });
+    }
+    if (cmd === 'discover') {
+      discoverRooms(body.code || '', body.timeout || 900).then(function (hosts) {
+        respondJson(res, 200, { ok: true, hosts: hosts });
+      });
+      return;
+    }
+    if (cmd === 'join') {
+      joinClient(body, function (result) {
+        if (result.ok) respondJson(res, 200, result);
+        else respondJson(res, 200, result);
+      });
+      return;
+    }
+    if (cmd === 'leave') {
+      if (S.mode === 'client' && S.clientSocket) { try { sendLine(S.clientSocket, { type: 'leave' }); S.clientSocket.end(); } catch (e) {} }
+      leaveAll(true);
+      return respondJson(res, 200, { ok: true, room: roomSnapshot() });
+    }
+    if (cmd === 'ready') {
+      if (S.mode === 'host') return respondJson(res, 200, { ok: true, room: roomSnapshot() });
+      if (S.mode === 'client') {
+        clientSend({ type: 'ready', ready: !!body.ready });
+        return respondJson(res, 200, { ok: true });
+      }
+      return respondJson(res, 200, { ok: false, error: '当前未加入房间' });
+    }
+    if (cmd === 'start') {
+      const r = hostStart();
+      return respondJson(res, 200, r);
+    }
+    if (cmd === 'lobby') {
+      const r = returnToLobby();
+      return respondJson(res, 200, r);
+    }
+    if (cmd === 'signal') {
+      const payload = body.payload || body.data || null;
+      if (S.mode === 'host') {
+        handleSignal('host', payload);
+        return respondJson(res, 200, { ok: true });
+      }
+      if (S.mode === 'client') {
+        const ok = clientSend({ type: 'signal', payload: payload });
+        return respondJson(res, 200, ok ? { ok: true } : { ok: false, error: '与房主连接已断开' });
+      }
+      return respondJson(res, 200, { ok: false, error: '未联机' });
+    }
+    if (cmd === 'room') {
+      return respondJson(res, 200, { ok: true, room: roomSnapshot() });
+    }
+    return respondJson(res, 400, { ok: false, error: 'unknown cmd: ' + cmd });
+  }
+
+  const httpServer = http.createServer(function (req, res) {
+    try {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Allow-Methods': 'GET,POST,OPTIONS'
+        });
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && u.pathname === '/api/health') {
+        return respondJson(res, 200, {
+          ok: true, app: 'etc-lan', v: PROTOCOL_VERSION, node: process.version, platform: process.platform, arch: process.arch,
+          mode: S.mode, phase: S.phase, ctrlPort: opts.ctrlPort, gamePort: opts.gamePort, discPort: opts.discPort,
+          uptime: Math.round(process.uptime())
+        });
+      }
+      if (req.method === 'GET' && u.pathname === '/api/room') {
+        return respondJson(res, 200, { ok: true, room: roomSnapshot() });
+      }
+      if (req.method === 'GET' && u.pathname === '/api/log') {
+        return respondJson(res, 200, { ok: true, logs: S.logs });
+      }
+      if (req.method === 'GET' && u.pathname === '/api/poll') {
+        // Android 原生桥轮询：纯文本逐行返回，避免 SSE/chunked/系统代理问题
+        let cur = Number(u.searchParams.get('cursor') || 0) || 0;
+        let max = Number(u.searchParams.get('max') || 60) || 60;
+        if (max < 1) max = 1; if (max > 120) max = 120;
+        const picked = [];
+        for (const e of S.evLog) {
+          if (e.seq > cur) {
+            picked.push(e);
+            if (picked.length >= max) break;
+          }
+        }
+        let nextCur = S.evSeq;
+        if (picked.length) nextCur = picked[picked.length - 1].seq;
+        let body = 'CURSOR ' + nextCur + '\n';
+        for (const e of picked) body += e.data + '\n';
+        const buf = Buffer.from(body, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Length': buf.length,
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store'
+        });
+        res.end(buf);
+        return;
+      }
+      if (req.method === 'GET' && u.pathname === '/api/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store',
+          'Connection': 'keep-alive',
+          'Access-Control-Allow-Origin': '*'
+        });
+        try { res.write('retry: 800\n\n'); } catch (e) {}
+        S.sseClients.add(res);
+        try { res.write('data: ' + JSON.stringify({ type: 'roomState', room: roomSnapshot() }) + '\n\n'); } catch (e) {}
+        const keep = setInterval(function () { try { res.write(':keep\n\n'); } catch (e) {} }, 10000);
+        req.on('close', function () { clearInterval(keep); S.sseClients.delete(res); });
+        return;
+      }
+      if (req.method === 'POST' && u.pathname === '/api/cmd') {
+        let bodyRaw = '';
+        req.on('data', function (d) { bodyRaw += d.toString('utf8'); if (bodyRaw.length > 200000) req.destroy(); });
+        req.on('end', function () {
+          const body = safeJsonParse(bodyRaw, {});
+          try { handleCmd(body, res); } catch (e) { respondJson(res, 500, { ok: false, error: String(e && e.message ? e.message : e) }); }
+        });
+        return;
+      }
+      respondJson(res, 404, { ok: false, error: 'not found' });
+    } catch (e) {
+      respondJson(res, 500, { ok: false, error: String(e && e.message ? e.message : e) });
+    }
+  });
+
+  let listenRetries = 0;
+  let readyResolve = null, readyReject = null;
+  const ready = new Promise(function (resolve, reject) { readyResolve = resolve; readyReject = reject; });
+  httpServer.on('error', function (e) {
+    if (e && e.code === 'EADDRINUSE' && listenRetries < 4) {
+      listenRetries++;
+      log('ctrl port in use, retry', opts.ctrlPort, listenRetries);
+      setTimeout(function () { try { httpServer.listen(opts.ctrlPort, '127.0.0.1'); } catch (x) {} }, 300);
+    } else {
+      log('ctrl server error', e && e.message);
+      try { readyReject(e); } catch (x2) {}
+    }
+  });
+  httpServer.listen(opts.ctrlPort, '127.0.0.1', function () {
+    log('control http ready', opts.ctrlPort, 'pid', process.pid);
+    try { readyResolve(opts.ctrlPort); } catch (x3) {}
+  });
+
+  const api = {
+    opts: opts,
+    state: S,
+    ctrlPort: opts.ctrlPort,
+    ready: ready,
+    stop: function () {
+      leaveAll(false);
+      try { httpServer.close(); } catch (e) {}
+    },
+    hostRoom: hostRoom,
+    start: hostStart
+  };
+  return api;
+}
+
+if (require.main === module || process.env.ETC_LAN_AUTOSTART === '1') {
+  const opts = parseArgs(process.argv);
+  const api = startLanCore(opts);
+  if (api && api.ready && api.ready.catch) api.ready.catch(function (e) { try { console.error('[lan_core] fatal listen error', e && e.message ? e.message : e); } catch (x) {} });
+}
+
+module.exports = { startLanCore: startLanCore, parseArgs: parseArgs, MAX_MEMBERS: MAX_MEMBERS };

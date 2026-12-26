@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>猛鬼宿舍 ETC 修改版 · 网页完整版</title>
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;background:#111;overflow:hidden;}
+#gameCanvas{display:block;outline:none;}
+#bootTip{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font:16px/1.6 "Microsoft YaHei",sans-serif;text-align:center;pointer-events:none;z-index:9999;}
+</style>
+</head>
+<body>
+<div id="bootTip">正在加载 猛鬼宿舍 ETC 修改版（网页完整版）…</div>
+<script src="pc_shim.js"></script>
+<script>
+window.loadLib = function (url) {
+  document.write('<script src="' + url + '"><\/script>');
+};
+</script>
+<script src="index.js"></script>
+<script>
+setTimeout(function(){ var t=document.getElementById('bootTip'); if(t && window.Laya && Laya.stage) t.style.display='none'; }, 1500);
+</script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+console.log("effect 分包加载成功");
