@@ -28,6 +28,7 @@
 
 ```
 index.html            自适应外壳（手机全屏 / 桌面居中竖屏画框）
+sw.js                 Service Worker（静态资源缓存 + 503 重试，加速二次打开）
 play/                 游戏本体（来自 work/pc_web，443 个文件，约 24MB）
 helper/lan_core.js    桌面浏览器局域网联机助手（可选）
 helper/start-lan-helper.bat  Windows 一键启动助手
@@ -54,10 +55,6 @@ python3 work/build_pc_web.py
 python3 work/build_web_repo.py
 # 然后提交并推送本仓库 main 分支，GitHub Pages 自动更新
 ```
-
-## 更新日志
-
-- **v37（2026-12-26）**：游戏脚本同步 v37，修复进入神秘房间时 `this.deq / this.lpb` 为空导致的 `Cannot set property 'visible' of undefined` 崩溃；安卓端同时修复联机内核 `libnode.so` 因旧版 `libc++_shared.so` 缺少 `__emutls_get_address` 导致无法启动的问题。
 
 ## 声明
 

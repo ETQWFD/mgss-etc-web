@@ -123,7 +123,7 @@
       <div class="t1">猛鬼宿舍 ETC 修改版 · 网页完整版</div>
       <div class="t2">正在加载游戏资源，首次打开约需数秒…</div>
     </div>
-    <iframe id="gameFrame" src="./play/index.html" title="猛鬼宿舍 ETC 修改版 网页完整版"
+    <iframe id="gameFrame" title="猛鬼宿舍 ETC 修改版 网页完整版"
       allow="autoplay; fullscreen; gamepad" allowfullscreen></iframe>
   </div>
 
@@ -140,7 +140,22 @@
 (function(){
   var q = location.search || "";
   var frame = document.getElementById("gameFrame");
-  if (q) frame.src = "./play/index.html" + q;
+  var target = "./play/index.html" + q;
+  var booted = false;
+  function bootGame(){
+    if (booted) return; booted = true;
+    frame.src = target;
+  }
+  // 通过 Service Worker 缓存 + 失败重试，降低 GitHub Pages 偶发 503 导致的卡加载；不支持时直接加载。
+  if ("serviceWorker" in navigator) {
+    var swFallback = setTimeout(bootGame, 3200);
+    navigator.serviceWorker.register("./sw.js").then(function(){
+      if (navigator.serviceWorker.controller) { clearTimeout(swFallback); bootGame(); return; }
+      navigator.serviceWorker.addEventListener("controllerchange", function(){ clearTimeout(swFallback); bootGame(); }, {once:true});
+      setTimeout(function(){ clearTimeout(swFallback); bootGame(); }, 1800);
+    }).catch(function(){ clearTimeout(swFallback); bootGame(); });
+    setTimeout(function(){ clearTimeout(swFallback); bootGame(); }, 3600);
+  } else bootGame();
   var loading = document.getElementById("loading");
   function hide(){ loading.classList.add("hide"); setTimeout(function(){ loading.style.display="none"; }, 500); }
   frame.addEventListener("load", function(){ setTimeout(hide, 650); });
