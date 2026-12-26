@@ -55,6 +55,10 @@ python3 work/build_web_repo.py
 # 然后提交并推送本仓库 main 分支，GitHub Pages 自动更新
 ```
 
+## 更新日志
+
+- **v37（2026-12-26）**：游戏脚本同步 v37，修复进入神秘房间时 `this.deq / this.lpb` 为空导致的 `Cannot set property 'visible' of undefined` 崩溃；安卓端同时修复联机内核 `libnode.so` 因旧版 `libc++_shared.so` 缺少 `__emutls_get_address` 导致无法启动的问题。
+
 ## 声明
 
 仅供学习交流与个人娱乐，请勿用于商业用途；游戏版权归原开发者所有。如喜欢请支持正版。

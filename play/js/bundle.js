@@ -6250,7 +6250,15 @@ var laya = (t => {
             if (!this.idg && this.lxq) {
                 this.ynf(0, 0), this.ynf(2, "");
                 var i = fs.instance.player.fob;
-                i = (h.instance.mox(h.instance.mok, "mystery.num", [3 - Number(i[1])]), this.idg = !0, this.deq.visible = !1, H.instance.emu("MYSTERYKEYPOS"), h.instance.fbv(h.instance.tuw));
+                i = (h.instance.mox(h.instance.mok, "mystery.num", [3 - Number(i[1])]), this.idg = !0, this.deq && (this.deq.visible = !1), H.instance.emu("MYSTERYKEYPOS"), h.instance.fbv(h.instance.tuw));
+                if (!this.lpb || !this.lpb.parent) {
+                    var __etcLock = t && t.cms && t.cms.getChildByName ? t.cms.getChildByName("mysteryLock") : null;
+                    __etcLock && (__etcLock.visible = !1);
+                    t && t.kxa && t.kxa();
+                    h.instance.mox(h.instance.nun, t.x, t.y, t.isOpen);
+                    this.ocf();
+                    return;
+                }
                 let e = t.cms.x,
                     a = t.cms.y;
                 var s = i.globalToLocal(this.lpb.parent.localToGlobal(new Laya.Point(this.lpb.x, this.lpb.y)));
