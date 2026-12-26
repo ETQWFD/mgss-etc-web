@@ -13,6 +13,7 @@
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
   html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--ink);
+    overscroll-behavior:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;
     font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,sans-serif;color:#eaf2ff;}
   .backdrop{position:fixed;inset:0;z-index:0;pointer-events:none;
     background:
@@ -32,7 +33,7 @@
   /* 手机竖屏：全屏铺满，不显示外框 */
   .topbar{display:none;}
   .frame-wrap{position:relative;width:100%;height:100%;background:#000;overflow:hidden;}
-  #gameFrame{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#000;}
+  #gameFrame{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#000;touch-action:none;}
 
   .loading{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;gap:14px;
     align-items:center;justify-content:center;background:radial-gradient(500px 380px at 50% 42%,#122036,#05080e 75%);
@@ -44,6 +45,9 @@
     animation:pulse 1.5s ease-in-out infinite;}
   .loading .t1{font-size:17px;font-weight:700;letter-spacing:1px;color:#ffe7a6;}
   .loading .t2{font-size:12px;color:var(--muted);letter-spacing:.5px;}
+  .loading .retry{display:none;margin-top:4px;padding:9px 22px;border-radius:9px;border:1px solid var(--gold);
+    background:#2b2412;color:#ffe7a6;font-size:14px;font-weight:700;cursor:pointer;pointer-events:auto;}
+  .loading.slow .retry{display:inline-block;}
   @keyframes pulse{0%,100%{transform:scale(1);box-shadow:0 0 22px rgba(231,182,74,.3),inset 0 0 14px rgba(231,182,74,.12)}
                    50%{transform:scale(1.06);box-shadow:0 0 36px rgba(231,182,74,.55),inset 0 0 22px rgba(231,182,74,.22)}}
 
@@ -121,7 +125,8 @@
     <div class="loading" id="loading">
       <div class="sigil">ET</div>
       <div class="t1">猛鬼宿舍 ETC 修改版 · 网页完整版</div>
-      <div class="t2">正在加载游戏资源，首次打开约需数秒…</div>
+      <div class="t2" id="loadTip">正在加载游戏资源（约 24MB），首次打开约需 10–40 秒…</div>
+      <button class="retry" id="retryBtn" type="button">重新加载游戏</button>
     </div>
     <iframe id="gameFrame" title="猛鬼宿舍 ETC 修改版 网页完整版"
       allow="autoplay; fullscreen; gamepad" allowfullscreen></iframe>
@@ -141,25 +146,62 @@
   var q = location.search || "";
   var frame = document.getElementById("gameFrame");
   var target = "./play/index.html" + q;
-  var booted = false;
+  var booted = false, ready = false;
+  var loading = document.getElementById("loading");
+  var loadTip = document.getElementById("loadTip");
+  var retryBtn = document.getElementById("retryBtn");
   function bootGame(){
     if (booted) return; booted = true;
     frame.src = target;
   }
+  function hideLoading(){
+    if (ready) return; ready = true;
+    loading.classList.remove("slow");
+    loading.classList.add("hide");
+    setTimeout(function(){ loading.style.display = "none"; }, 500);
+    setTimeout(function(){ try { frame.focus(); } catch (e) {} }, 120);
+  }
+  function showSlow(){
+    if (ready) return;
+    try {
+      loading.classList.add("slow");
+      if (loadTip) loadTip.textContent = "加载时间较长：可点击下方按钮重新加载，或检查网络后再试";
+    } catch (e) {}
+  }
+  function resetLoading(){
+    ready = false;
+    try { loading.style.display = "flex"; loading.classList.remove("hide"); loading.classList.add("slow"); } catch (e) {}
+    if (loadTip) loadTip.textContent = "正在重新加载游戏资源…";
+    var url = target + (target.indexOf("?") >= 0 ? "&" : "?") + "r=" + Date.now();
+    booted = true;
+    frame.src = url;
+    setTimeout(function(){ showSlow(); }, 12000);
+  }
+  if (retryBtn) retryBtn.addEventListener("click", resetLoading);
+  // 游戏主场景就绪后会 postMessage，第一时间收起遮罩；不再盲目 22 秒隐藏导致黑屏误以为崩溃。
+  window.addEventListener("message", function(ev){
+    try {
+      if (ev && ev.data && ev.data.type === "etc-game-ready") hideLoading();
+    } catch (e) {}
+  });
   // 通过 Service Worker 缓存 + 失败重试，降低 GitHub Pages 偶发 503 导致的卡加载；不支持时直接加载。
   if ("serviceWorker" in navigator) {
-    var swFallback = setTimeout(bootGame, 3200);
-    navigator.serviceWorker.register("./sw.js").then(function(){
+    var swFallback = setTimeout(bootGame, 2600);
+    navigator.serviceWorker.register("./sw.js?v=38").then(function(){
       if (navigator.serviceWorker.controller) { clearTimeout(swFallback); bootGame(); return; }
       navigator.serviceWorker.addEventListener("controllerchange", function(){ clearTimeout(swFallback); bootGame(); }, {once:true});
-      setTimeout(function(){ clearTimeout(swFallback); bootGame(); }, 1800);
+      setTimeout(function(){ clearTimeout(swFallback); bootGame(); }, 1600);
     }).catch(function(){ clearTimeout(swFallback); bootGame(); });
-    setTimeout(function(){ clearTimeout(swFallback); bootGame(); }, 3600);
+    setTimeout(function(){ clearTimeout(swFallback); bootGame(); }, 3200);
   } else bootGame();
-  var loading = document.getElementById("loading");
-  function hide(){ loading.classList.add("hide"); setTimeout(function(){ loading.style.display="none"; }, 500); }
-  frame.addEventListener("load", function(){ setTimeout(hide, 650); });
-  setTimeout(function(){ /* 兜底：即使 load 事件未触发，也不长期遮挡 */ if(!loading.classList.contains("hide")) hide(); }, 22000);
+  // iframe load 只代表资源请求结束；再留 12 秒给场景初始化，超时显示“重新加载”按钮，不直接黑屏。
+  frame.addEventListener("load", function(){
+    setTimeout(function(){ if (!ready) showSlow(); }, 12000);
+    setTimeout(function(){ if (!ready) hideLoading(); }, 30000);
+  });
+  frame.addEventListener("error", function(){ showSlow(); });
+  setTimeout(function(){ if (!ready) showSlow(); }, 10000);
+  setTimeout(function(){ if (!ready) hideLoading(); }, 35000);
 
   var btn = document.getElementById("fsBtn"), wrap = document.getElementById("frameWrap");
   if (btn && wrap) {
@@ -171,8 +213,8 @@
       } catch(e){}
     });
     document.addEventListener("fullscreenchange", function(){
-      var icon = btn.querySelector("svg");
       btn.lastChild.textContent = document.fullscreenElement ? "退出全屏" : "全屏";
+      try { frame.focus(); } catch (e) {}
     });
   }
 })();

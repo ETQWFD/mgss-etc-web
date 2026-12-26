@@ -35233,7 +35233,7 @@ var laya = (t => {
         }
         lkx() {
             var t, i;
-            if (!this.__etcPcDown) return;
+            if (window.__ETC_PC_DESKTOP__ !== false && !this.__etcPcDown) return;
             this.pnn[1] ? (this.pnn[4] = this.mnm.mouseX, this.pnn[5] = this.mnm.mouseY, h.instance.mox(h.instance.jlx, this.pnn), h.instance.mox(h.instance.rxl, this.pnn)) : (t = new Laya.Point(this.mnm.mouseX, this.mnm.mouseY), this.akp && 10 < d.hzj(this.akp, t) && (this.lll = {
                 x: this.mnm.mouseX,
                 y: this.mnm.mouseY
@@ -35244,7 +35244,7 @@ var laya = (t => {
         }
         juk(t) {
             var i;
-            if (!this.__etcPcDown) return;
+            if (window.__ETC_PC_DESKTOP__ !== false && !this.__etcPcDown) return;
             1 < (null == (t = null == t ? void 0 : t.touches) ? void 0 : t.length) || (t = this.mnm.mouseX, i = this.mnm.mouseY, this.lll = {
                 x: t,
                 y: i
@@ -45476,6 +45476,45 @@ window.__ETC_BOOT__ = function () {
     }
 
     // ---------------- 真实局域网：Node.js 控制通道（PC: EventSource+fetch；Android: EtcNodeBridge） ----------------
+    var LAN_WEB_UNAVAILABLE_MSG = "未检测到本地联机助手：网页版可单机游玩；联机请使用电脑版/安卓版，或在电脑运行 helper 后刷新重试";
+    function lanWebHelperBase() { return "http://127.0.0.1:" + lanCfg.ctrlPort; }
+    function lanProbeWebHelper(cb) {
+        var done = false, xhr = null, timer = null;
+        function finish(ok) {
+            if (done) return; done = true;
+            try { if (timer) clearTimeout(timer); } catch (e0) {}
+            if (xhr) { try { xhr.onreadystatechange = null; xhr.onerror = null; xhr.ontimeout = null; } catch (eXhr) {} }
+            lanNet.helperAvailable = !!ok;
+            lanNet.probed = true;
+            lanNet.lastProbeAt = Date.now();
+            if (!ok) {
+                if (lanNet.es) { try { lanNet.es.close(); } catch (e1) {} lanNet.es = null; }
+            } else {
+                lanConnectSse();
+            }
+            try { console.log("ETC LAN web helper probe=" + (ok ? "ok" : "unavailable")); } catch (eL) {}
+            if (!ok && lanActive && lanRoot && lanRoot.visible && lanUi === "choice") {
+                lanStatus(LAN_WEB_UNAVAILABLE_MSG, C.gold);
+                try { lanRender(); } catch (eR) {}
+            }
+            try { cb && cb(!!ok); } catch (e2) {}
+        }
+        try {
+            xhr = new XMLHttpRequest();
+            xhr.open("GET", lanWebHelperBase() + "/api/health", true);
+            xhr.timeout = 1500;
+            xhr.onreadystatechange = function () {
+                if (xhr.readyState !== 4) return;
+                var ok = false;
+                try { ok = xhr.status === 200 && String(xhr.responseText || "").indexOf("etc-lan") >= 0; } catch (eS) {}
+                finish(ok);
+            };
+            xhr.onerror = function () { finish(false); };
+            xhr.ontimeout = function () { finish(false); };
+            xhr.send();
+            timer = setTimeout(function () { try { xhr.abort(); } catch (e3) {} finish(false); }, 1800);
+        } catch (e4) { finish(false); }
+    }
     lanNet.inited = false;
     function lanInitNet() {
         if (lanNet.inited) return;
@@ -45503,10 +45542,10 @@ window.__ETC_BOOT__ = function () {
         } catch (e2) { console.warn("ETC LAN native bridge", e2); }
         if (lanNet.mode !== "native") {
             lanNet.mode = "web";
-            lanConnectSse();
-            lanNet.pollTimer = setInterval(function () {
-                if (!lanNet.es || lanNet.es.readyState === 2) lanConnectSse();
-            }, 1500);
+            lanNet.helperAvailable = null;
+            // v38: 先探测本机 helper（/api/health）。纯静态网页没有 helper 时不再建立 SSE / 定时重连，
+            // 避免每次打开联机页都永久刷 localhost 请求导致卡顿、发热甚至浏览器假死。
+            lanProbeWebHelper();
         }
         try { console.log("ETC LAN transport mode=" + lanNet.mode + " ctrl=" + lanCfg.ctrlPort); } catch (e3) {}
         // 主动同步一次当前房间（复用已有内核 / JS 重新加载后能恢复大厅状态）。
@@ -45525,11 +45564,27 @@ window.__ETC_BOOT__ = function () {
     }
     function lanConnectSse() {
         try {
-            if (lanNet.es) { try { lanNet.es.close(); } catch (e) {} }
+            if (lanNet.mode === "web" && lanNet.helperAvailable === false) return;
+            if (lanNet.es) { try { lanNet.es.close(); } catch (e0) {} }
             var es = new EventSource("http://127.0.0.1:" + lanCfg.ctrlPort + "/api/events");
             lanNet.es = es;
+            es.onopen = function () { lanNet.sseErr = 0; lanNet.helperAvailable = true; };
             es.onmessage = function (ev) {
                 try { lanOnEvent(JSON.parse(ev.data)); } catch (e) {}
+            };
+            es.onerror = function () {
+                lanNet.sseErr = (lanNet.sseErr || 0) + 1;
+                if (lanNet.sseErr >= 2) {
+                    try { es.close(); } catch (e1) {}
+                    if (lanNet.es === es) lanNet.es = null;
+                    lanNet.helperAvailable = false;
+                    lanNet.lastProbeAt = Date.now();
+                    try { console.warn("ETC LAN helper disconnected; stop retry until manual refresh"); } catch (e2) {}
+                    if (lanActive && lanRoot && lanRoot.visible && lanUi === "choice") {
+                        lanStatus(LAN_WEB_UNAVAILABLE_MSG, C.gold);
+                        try { lanRender(); } catch (e3) {}
+                    }
+                }
             };
         } catch (e) {}
     }
@@ -45618,16 +45673,46 @@ window.__ETC_BOOT__ = function () {
             lanNet.pending[id] = { cb: cb, ts: Date.now(), label: String((obj && obj.cmd) || "cmd") };
             return;
         }
+        if (lanNet.helperAvailable === false) {
+            var failNow = function () {
+                try { cb && cb({ ok: false, error: LAN_WEB_UNAVAILABLE_MSG }); } catch (eCb) {}
+                if (lanActive && lanRoot && lanRoot.visible && lanUi === "choice") {
+                    lanStatus(LAN_WEB_UNAVAILABLE_MSG, C.gold);
+                    try { lanRender(); } catch (eR0) {}
+                }
+            };
+            if (Date.now() - (lanNet.lastProbeAt || 0) > 4000) {
+                lanProbeWebHelper(function (ok) {
+                    if (ok) { lanCmd(obj, cb); return; }
+                    failNow();
+                });
+            } else {
+                setTimeout(failNow, 0);
+            }
+            return;
+        }
+        var webCmdDone = false, webCmdTimer = null;
+        function webCmdFinish(res) {
+            if (webCmdDone) return; webCmdDone = true;
+            try { if (webCmdTimer) clearTimeout(webCmdTimer); } catch (eT) {}
+            try { cb && cb(res); } catch (eC) {}
+        }
         try {
+            webCmdTimer = setTimeout(function () { webCmdFinish({ ok: false, error: "本地联机服务响应超时" }); }, 6000);
             fetch("http://127.0.0.1:" + lanCfg.ctrlPort + "/api/cmd", {
                 method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj)
-            }).then(function (r) { return r.json(); }).then(function (res) {
-                try { cb && cb(res); } catch (e) {}
+            }).then(function (r) {
+                if (!r.ok) throw new Error("http " + r.status);
+                return r.json();
+            }).then(function (res) {
+                webCmdFinish(res);
             }).catch(function () {
-                try { cb && cb({ ok: false, error: "本地联机服务未启动，请使用新版客户端" }); } catch (e2) {}
+                lanNet.helperAvailable = false;
+                lanNet.lastProbeAt = Date.now();
+                webCmdFinish({ ok: false, error: LAN_WEB_UNAVAILABLE_MSG });
             });
         } catch (e) {
-            try { cb && cb({ ok: false, error: "本地联机服务不可用" }); } catch (e3) {}
+            webCmdFinish({ ok: false, error: LAN_WEB_UNAVAILABLE_MSG });
         }
     }
     function lanSendSignal(payload) {
@@ -45635,7 +45720,7 @@ window.__ETC_BOOT__ = function () {
         if (lanNet.mode === "native" && lanNet.bridge) {
             // 非阻塞：Java 桥写入容量 32 的队列后立即返回，由后台线程发送，绝不阻塞游戏 tick。
             try { lanNet.bridge.call("signal", JSON.stringify({ cmd: "signal", payload: payload })); } catch (e) {}
-        } else if (lanNet.mode === "web") {
+        } else if (lanNet.mode === "web" && lanNet.helperAvailable !== false) {
             try {
                 fetch("http://127.0.0.1:" + lanCfg.ctrlPort + "/api/cmd", {
                     method: "POST", headers: { "Content-Type": "application/json" },
@@ -45748,7 +45833,10 @@ window.__ETC_BOOT__ = function () {
                 })(hosts[i]);
             }
         }
-        if (lanMsg) txt(lanBody, lanMsg, 24, 872, 592, 42, 14, lanMsgColor, "center", true);
+        if (lanMsg) {
+            var lmTip = txt(lanBody, lanMsg, 24, 868, 592, 46, 13.5, lanMsgColor, "center", true);
+            lmTip.wordWrap = true; lmTip.leading = 2;
+        }
         mkGameBtn(lanBody, 24, 922, 592, 44, "关闭", "UI/btn_3.png", 16, function () { lanClose(); });
         txt(lanBody, "修改人：ETC · 真实局域网联机 · 内嵌 Node.js 内核", 24, 972, 592, 22, 11.5, C.dim, "center", false);
     }
@@ -45895,7 +45983,12 @@ window.__ETC_BOOT__ = function () {
         if (!lanRoot) return;
         var r = lanLastRoom;
         if (r && r.mode && r.mode !== "idle" && r.phase === "lobby") { lanActive = true; lanUi = "lobby"; lanShowUi("lobby"); }
-        else { lanActive = true; lanStatus("", C.muted); lanShowUi("choice"); }
+        else {
+            lanActive = true;
+            if (lanNet.mode === "web" && lanNet.helperAvailable === false) lanStatus(LAN_WEB_UNAVAILABLE_MSG, C.gold);
+            else lanStatus("", C.muted);
+            lanShowUi("choice");
+        }
     }
     function lanClose() {
         if (lanRoot) lanRoot.visible = false;
@@ -47594,7 +47687,7 @@ window.__ETC_BOOT__ = function () {
     }
     function etcKeyTick() {
         try {
-            if (!window.__ETC_PC__) { etcKeyStopTick(); return; }
+            if (!window.__ETC_PC__ || window.__ETC_PC_DESKTOP__ === false) { etcKeyStopTick(); return; }
             var nsd = etcGetInputController();
             if (etcKeyModalOpen()) { if (etcKeyWasMoving) { etcKeyWasMoving = false; try { if (nsd && nsd.yuf) nsd.yuf.ono(0, 0); } catch (e0) {} } return; }
             var dx = (etcKeyState.d || etcKeyState.right ? 1 : 0) - (etcKeyState.a || etcKeyState.left ? 1 : 0);
@@ -47616,7 +47709,7 @@ window.__ETC_BOOT__ = function () {
         try { Laya.timer.frameLoop(1, etcKeyHost, etcKeyTick); } catch (eFt) { etcKeyRunning = false; }
     }
     function etcBindKeys() {
-        if (!window.__ETC_PC__ || window.__ETC_KEYS_BOUND__) return;
+        if (!window.__ETC_PC__ || window.__ETC_PC_DESKTOP__ === false || window.__ETC_KEYS_BOUND__) return;
         window.__ETC_KEYS_BOUND__ = true;
         function mapKey(ev) {
             var k = ev.key || "", c = ev.code || "";

@@ -693,6 +693,7 @@ function startLanCore(optsIn) {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'Content-Type',
       'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Private-Network': 'true',
       'Cache-Control': 'no-store'
     });
     res.end(buf);
@@ -764,7 +765,9 @@ function startLanCore(optsIn) {
         res.writeHead(204, {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Headers': 'Content-Type',
-          'Access-Control-Allow-Methods': 'GET,POST,OPTIONS'
+          'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+          'Access-Control-Allow-Private-Network': 'true',
+          'Access-Control-Max-Age': '600'
         });
         res.end();
         return;

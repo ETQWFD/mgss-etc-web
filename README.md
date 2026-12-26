@@ -11,6 +11,7 @@
 - 原版安卓壳：LayaNative（Java/JNI + C++ 原生库）；PC 壳：Electron + Node.js。
 - 本修改版新增：前端 JS（`etc_boot.js`、`pc_shim.js`）+ Java 桥接 + C++ 原生桥 + Node.js 局域网内核。
 - 网页版直接使用 PC 静态包 `pc_web`，不需要登录，单机内容完整可玩（全关卡、修改器、魔盒、黑市、本地存档）。
+- **v38 网页修复**：浏览器首次触摸/点击自动解锁 AudioContext 与 BGM（含 iframe 内）；手机触摸拖拽不再被 PC 鼠标保护误拦截；无本地 helper 时不再无限重连 localhost 联机事件流；WebGL 上下文被系统回收时自动重载恢复；加载遮罩改为主场景就绪后收起，超时显示“重新加载”按钮；Service Worker 缓存升级 v38。
 
 ## 局域网联机边界（请先看）
 
@@ -29,7 +30,7 @@
 ```
 index.html            自适应外壳（手机全屏 / 桌面居中竖屏画框）
 sw.js                 Service Worker（静态资源缓存 + 503 重试，加速二次打开）
-play/                 游戏本体（来自 work/pc_web，443 个文件，约 24MB）
+play/                 游戏本体（来自 work/pc_web，约 440 个文件，约 24MB）
 helper/lan_core.js    桌面浏览器局域网联机助手（可选）
 helper/start-lan-helper.bat  Windows 一键启动助手
 favicon.png
@@ -47,7 +48,7 @@ python3 -m http.server 8080
 
 ## 发布与更新
 
-本仓库由本地 `work/build_web_repo.py` 生成：将 `work/pc_web`（由 `work/build_pc_web.py` 从核心脚本与 v36 修改 bundle 构建）复制到 `play/`，再套上外壳与助手。更新游戏时重新运行：
+本仓库由本地 `work/build_web_repo.py` 生成：将 `work/pc_web`（由 `work/build_pc_web.py` 从核心脚本与 v38 修改 bundle 构建）复制到 `play/`，再套上外壳与助手。更新游戏时重新运行：
 
 ```bash
 python3 work/inject_mod.py

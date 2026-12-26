@@ -1,5 +1,5 @@
 /* 猛鬼宿舍 ETC 网页完整版 Service Worker：静态资源缓存 + 503/网络错误重试 */
-const CACHE = 'mgss-etc-web-v37-20261226';
+const CACHE = 'mgss-etc-web-v38-20261226';
 self.addEventListener('install', function(){ self.skipWaiting(); });
 self.addEventListener('activate', function(e){
   e.waitUntil((async function(){
@@ -31,7 +31,7 @@ self.addEventListener('fetch', function(e){
   try { u = new URL(req.url); } catch (err) { return; }
   if (u.origin !== self.location.origin) return;
   // 根页面与 sw.js 始终走网络（带重试），保证更新能立即获取；其余静态资源缓存优先
-  const isShell = u.pathname === '/mgss-etc-web/' || u.pathname.endsWith('/index.html') && !u.pathname.includes('/mgss-etc-web/play/') || u.pathname.endsWith('/sw.js');
+  const isShell = u.pathname === '/mgss-etc-web/' || (u.pathname.endsWith('/index.html') && !u.pathname.includes('/play/')) || u.pathname.endsWith('/sw.js');
   const hasRange = req.headers.has('range');
   e.respondWith((async function(){
     let cache = null;
