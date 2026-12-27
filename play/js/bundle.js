@@ -41184,6 +41184,14 @@ window.__ETC_BOOT__ = function () {
         var fy = savedPos && isFinite(Number(savedPos.y)) ? Number(savedPos.y) : 96;
         floatBtn.pos(clampNum(fx, 0, Math.max(0, stage.width - 122)), clampNum(fy, 0, Math.max(0, stage.height - 44)));
 
+        // v39: 主菜单左上角玩家昵称设置（真实持久化，联机头顶显示）
+        try {
+            lanNickBtn = mkBtn(overlay, 10, 8, 178, 38, "昵称: " + lanNickName("玩家"), "#16263d", "#c69a4b", "#ffe8b8", 15, function () { lanPromptNickname(); });
+            lanNickBtn.name = "etc_lan_nick_btn";
+            lanNickBtn.zOrder = 999998;
+            lanNickBtn.visible = false;
+        } catch (eNickBtn) { lanNickBtn = null; }
+
         // 遮罩 + 面板
         modal = new Laya.Sprite();
         modal.size(stage.width, stage.height);
@@ -42023,7 +42031,7 @@ window.__ETC_BOOT__ = function () {
             }
         }
     }
-    var ETC_BUILD_VERSION = 33;
+    var ETC_BUILD_VERSION = 39;
     var updateDialogLayer = null, lastAutoUpdateTry = 0;
     function showUpdateDialog(opts) {
         refreshStage();
@@ -42091,15 +42099,30 @@ window.__ETC_BOOT__ = function () {
                         var txt = data;
                         if (typeof txt !== "string") txt = JSON.stringify(txt);
                         var j = JSON.parse(txt);
-                        var tag = j.tag_name || j.name || "";
+                        // v39: 正确读取仓库 latest.json（tag/version/apkUrl/pcUrl/webUrl），修复旧版只能显示 v33 永远无法升级的问题
+                        var tag = j.tag || j.tag_name || j.name || j.version || "";
                         var assets = j.assets || [];
-                        var url = "";
+                        var apkUrl = j.apkUrl || (/^https?:\/\//i.test(String(j.apk || "")) ? j.apk : "");
+                        var pcUrl = j.pcUrl || (/^https?:\/\//i.test(String(j.pc || "")) ? j.pc : "");
+                        var webUrl = j.webUrl || (/^https?:\/\//i.test(String(j.web || "")) ? j.web : "https://etqwfd.github.io/mgss-etc-web/");
                         for (var i = 0; i < assets.length; i++) {
-                            if (/\.apk$/i.test(assets[i].name || "")) { url = assets[i].browser_download_url; break; }
+                            if (!apkUrl && /\.apk$/i.test(assets[i].name || "")) apkUrl = assets[i].browser_download_url;
+                            if (!pcUrl && /(pc|win).*\.zip$/i.test(assets[i].name || "")) pcUrl = assets[i].browser_download_url;
                         }
+                        if (!apkUrl && j.browser_download_url && /\.apk(\?|$)/i.test(j.browser_download_url)) apkUrl = j.browser_download_url;
+                        var uaNow = "";
+                        try { uaNow = String(navigator.userAgent || ""); } catch (eUa0) {}
+                        var isElectronNow = /Electron/i.test(uaNow);
+                        var isNativeNow = false;
+                        try { isNativeNow = (typeof window.conch !== "undefined") || (typeof conch !== "undefined") || /LayaNative/i.test(uaNow); } catch (eRtU) {}
+                        var url = "";
+                        if (isElectronNow) url = pcUrl || apkUrl || webUrl;
+                        else if (isNativeNow) url = apkUrl || pcUrl || webUrl;
+                        else url = webUrl || pcUrl || apkUrl;
                         if (!url && j.browser_download_url) url = j.browser_download_url;
                         try { safeSet("ETC_LAST_UPDATE_CHECK_V1", String(Date.now())); } catch (eT) {}
                         var vm2 = String(tag).match(/(\d+)\s*$/);
+                        if (!vm2 && j.version) vm2 = String(j.version).match(/(\d+)\s*$/);
                         var remoteNum = vm2 ? parseInt(vm2[1], 10) : 0;
                         if (!remoteNum || remoteNum <= ETC_BUILD_VERSION) {
                             try { safeSet("ETC_SEEN_UPDATE_TAG", ""); } catch (eT2) {}
@@ -42111,8 +42134,8 @@ window.__ETC_BOOT__ = function () {
                         try { seenTag = String(safeGet("ETC_SEEN_UPDATE_TAG") || ""); } catch (eSeen) {}
                         if (isSilent && seenTag === String(tag)) return;
                         try { safeSet("ETC_SEEN_UPDATE_TAG", String(tag)); } catch (eSeen2) {}
-                        var notes = j.body || j.notes || ("发现新版本 " + tag + "。\n\n本次更新包含崩溃修复、猎梦者逻辑修复、拆除返钱、黑市/商店批量设定、悬浮窗与魔盒自选界面重构等。\n下载安装包后将自动复制下载链接。");
-                        showUpdateDialog({ title: "发现新版本 " + tag, tag: tag, body: String(notes).substring(0, 420), url: url });
+                        var notes = j.body || j.notes || ("发现新版本 " + tag + "。\n\n本次更新包含局域网联机修复、玩家身体/移动同步、退出审批、昵称设置与界面优化。");
+                        showUpdateDialog({ title: "发现新版本 " + (j.version || tag), tag: tag, body: String(notes).substring(0, 420), url: url });
                     } catch (e) {
                         if (!isSilent) showToast("检查更新失败：" + (e && e.message ? e.message : e));
                     }
@@ -42125,15 +42148,17 @@ window.__ETC_BOOT__ = function () {
     }
     function autoCheckUpdateTick() {
         try {
-            // v29: 启动时不自动弹“发现新版本”遮挡官方隐私协议/官方登录页；仍可在悬浮修改器点『检查更新』手动检查。
-            return;
+            // v39: 后台自动检查最新版本（仅在主菜单空闲时弹出更新提示，不遮挡隐私协议/联机页/对局）
             if (updateDialogLayer && updateDialogLayer.visible) return;
             var nowMs = Date.now();
             if (nowMs - lastAutoUpdateTry < 15000) return;
+            if (!window.__ETC_MENU_UI__) return;
             if (modal && modal.visible) return;
-            if (loginLayer || diceLayer && diceLayer.visible) return;
+            if (loginLayer || (diceLayer && diceLayer.visible)) return;
             if (lanRoot && lanRoot.visible) return;
+            if (lanMatchActive || lanFlow && lanFlow.active) return;
             if (etcInMatch()) return;
+            if (typeof lanFindNodeVisible === "function" && (lanFindNodeVisible("agreeBtn") || lanFindNodeVisible("gsBtn"))) return;
             var last = Number(safeGet("ETC_LAST_UPDATE_CHECK_V1") || 0) || 0;
             if (nowMs - last < 12 * 3600 * 1000) return;
             lastAutoUpdateTry = nowMs;
@@ -42621,6 +42646,14 @@ window.__ETC_BOOT__ = function () {
         if (!b || col < 0 || row < 0 || col >= b.cols || row >= b.rows) return false;
         try {
             var nio = b.nio || (b.gm && b.gm.nio);
+            // v39.1: 官方 zcu() 只把走廊 floor_* 当可行走；房间内部的 empty/HSZZ 地板格会被误判成墙，
+            // 导致等等防穿墙逻辑把进房间/起床的真人瞬间拉回走廊出生点（无法移动/瞬移回原点）。
+            if (nio && typeof nio.dtl === "function" && nio.ndt && nio.ndt.length) {
+                var cell0 = nio.dtl(row, col);
+                var nm = String((cell0 && nio.ndt[cell0.uwt]) || "");
+                if (/^(floor|empty|HSZZ)/i.test(nm)) return true;
+                if (nm) return false;
+            }
             if (nio && typeof nio.zcu === "function") return !!nio.zcu(row, col);
         } catch (e) {}
         return true;
@@ -43564,7 +43597,7 @@ window.__ETC_BOOT__ = function () {
     // v28: 魔盒物品池扩充 —— 以原版 cms 表实际等级为上限，只收录真实有配置/可建造的物品。
     // 不再用旧版 cms.ydi 只查 Normal 主表（那样会把所有特殊道具误判为不可用），也不放越界/假等级物品。
     var extraBoxDone = false;
-    var ETC_BOX_BLOCKED_BASE = /^(bed|door|ai|emptybed|barrier|genpoint|purpleBox|dice|meow|mech)$/;
+    var ETC_BOX_BLOCKED_BASE = /^(bed|door|ai|emptybed|barrier|genpoint|purpleBox|dice|meow|mech|godRiver)$/;
     function etcBoxConfigFor(key) {
         try {
             if (!key || typeof key !== "string") return null;
@@ -44677,8 +44710,8 @@ window.__ETC_BOOT__ = function () {
         inGameBar.visible = false;
         inGameBar.mouseEnabled = true;
         var defs = [
-            { id: "gift", label: "赠礼", skin: "StartGameUI/select_0.png", fn: function () { coopStartGiftFlow(); } },
-            { id: "chest", label: "宝箱", skin: "UI/menuBtnNo.png", fn: function () { coopOpenInboxOnly(); } },
+            { id: "chat", label: "连麦", skin: "StartGameUI/select_0.png", fn: function () { lanOpenChat(); } },
+            { id: "gift", label: "送礼", skin: "UI/btn_3.png", fn: function () { lanOpenGift(); } },
             { id: "sound", label: "静音", skin: "UI/menuBtnNo.png", fn: function () { toggleEtcSound(); } },
             { id: "lan", label: "大厅", skin: "UI/btn_3.png", fn: function () { lanOpen(); } }
         ];
@@ -44710,7 +44743,7 @@ window.__ETC_BOOT__ = function () {
         var show = false;
         try {
             var panelOpen = !!(modal && modal.visible);
-            var coopOpenNow = !!(coopRoot && coopRoot.visible) || !!(lanRoot && lanRoot.visible);
+            var coopOpenNow = !!(coopRoot && coopRoot.visible) || !!(lanRoot && lanRoot.visible) || !!(lanSideLayer && lanSideLayer.visible);
             var loginOpen = !!(loginLayer && loginLayer.visible);
             var diceOpen = !!(diceLayer && diceLayer.visible);
             show = lanIsRealMatch() && etcInMatch() && !panelOpen && !coopOpenNow && !loginOpen && !diceOpen;
@@ -44725,12 +44758,6 @@ window.__ETC_BOOT__ = function () {
             inGameBar.pos(bx, by);
             inGameBar.zOrder = 999998;
             coopState = coopState || coopLoadRoom();
-            if (inGameBar.__chestBtn) {
-                var cnt = coopInboxTotal("自己");
-                var all = 0, any = coopState.inbox || {};
-                for (var nm in any) if (any[nm]) { for (var id in any[nm]) all += Number(any[nm][id]) || 0; }
-                setBtnLabel(inGameBar.__chestBtn, all > 0 ? "宝箱(" + all + ")" : "宝箱");
-            }
         } catch (e2) {}
     }
     // ---------------- 原生悬浮输入框（demo.EtcInput，自动申请悬浮窗权限 + 系统软键盘） ----------------
@@ -45294,8 +45321,11 @@ window.__ETC_BOOT__ = function () {
     })();
     var lanNet = { inited: false, mode: "none", bridge: null, es: null, nativeCursor: 0, pollTimer: null, hosts: [], discovering: false, joining: false, busy: false,
         pending: {}, cmdSeq: 0, lastStatusAt: 0, lastStatusText: "", pullErrors: 0, pullErrLogged: 0, diag: "" };
-    var lanLastRoom = null, lanLastSnapshot = null, lanStartInfo = null, lanActiveMatch = false, lanHandledStartSeq = 0, lanNetDisconnected = false, lanWebEvents = [];
+    var lanLastRoom = null, lanLastSnapshot = null, lanStartInfo = null, lanActiveMatch = false, lanMatchActive = false, lanHandledStartSeq = 0, lanNetDisconnected = false, lanWebEvents = [];
     var lanFlow = { active: false, startSeq: 0, info: null, myId: "", myVuh: -1, humans: [], remotes: [], localEnt: null, setupDone: false, timer: 0, tick: 0, clickedStart: false, clickedReady: false, startedAt: 0, pendingSnap: null, lastSnapshotSeq: -1, applyCount: 0, worldSendCount: 0, isClient: false };
+    var lanNickBtn = null, lanNickSaving = false;
+    var lanChatLog = [], lanSideLayer = null, lanSideMode = "", lanGiftTo = "", lanGiftAmount = 500, lanGiftUnit = "gold1", lanChatOpen = false, lanSideStatus = "";
+    var lanLeavePendingSelf = false, lanReqBar = null, lanReqBarId = "";
     var lanShadow = null;
     window.__ETC_LAN_FLOW__ = lanFlow;
     function lanShadowStop() { if (lanShadow) { try { lanShadow.stop && lanShadow.stop(); } catch (e) {} lanShadow = null; } }
@@ -45423,8 +45453,9 @@ window.__ETC_BOOT__ = function () {
     }
     function lanRenderKey() {
         var r = lanLastRoom || {};
-        var ms = (r.members || []).map(function (m) { return m.id + ":" + (m.ready ? 1 : 0) + ":" + (m.host ? 1 : 0); }).join(",");
-        return [lanUi, r.mode, r.phase, r.code, r.myId, ms, lanMsg, lanMsgColor, lanNet.discovering ? 1 : 0, lanNet.joining ? 1 : 0,
+        var ms = (r.members || []).map(function (m) { return m.id + ":" + (m.ready ? 1 : 0) + ":" + (m.host ? 1 : 0) + ":" + encodeURIComponent(m.name || ""); }).join(",");
+        var pl = (r.pendingLeaves || []).map(function (x) { return x.id + ":" + encodeURIComponent(x.name || ""); }).join(",");
+        return [lanUi, r.mode, r.phase, r.code, r.myId, ms, pl, lanLeavePendingSelf ? 1 : 0, lanMatchActive ? 1 : 0, lanMsg, lanMsgColor, lanNet.discovering ? 1 : 0, lanNet.joining ? 1 : 0,
             (lanNet.hosts || []).map(function (h) { return h.code + ":" + h.host + ":" + h.members; }).join(";"), lanCodeInput].join("|");
     }
     function lanRefreshIfNeeded(force) {
@@ -45467,12 +45498,59 @@ window.__ETC_BOOT__ = function () {
     function lanNickName(prefix) {
         var saved = "";
         try { saved = String(Laya.LocalStorage.getItem("ETC_LAN_NICK") || (window.localStorage && window.localStorage.getItem("ETC_LAN_NICK")) || ""); } catch (e) {}
-        saved = (saved || "").replace(/\s+/g, "").substring(0, 12);
+        saved = (saved || "").replace(/\s+/g, "").substring(0, 10);
         if (saved) return saved;
         var n = (prefix || "玩家") + String(100 + Math.floor(Math.random() * 900));
         try { Laya.LocalStorage.setItem("ETC_LAN_NICK", n); } catch (e2) {}
         try { window.localStorage && window.localStorage.setItem("ETC_LAN_NICK", n); } catch (e3) {}
         return n;
+    }
+    function lanUpdateNickBtn() {
+        if (!lanNickBtn) return;
+        var show = false;
+        try {
+            if (!modal || !modal.visible) if (!lanRoot || !lanRoot.visible) if (!rankRoot || !rankRoot.visible) if (!loginLayer || !loginLayer.visible) if (!diceLayer || !diceLayer.visible) if (!lanMatchActive && !(lanFlow && lanFlow.active)) if (!(lanSideLayer && lanSideLayer.visible)) if (window.__ETC_MENU_UI__ && !etcInMatch()) if (!lanFindNodeVisible("agreeBtn") && !lanFindNodeVisible("gsBtn")) show = true;
+        } catch (e0) {}
+        try { lanNickBtn.visible = show; } catch (e1) {}
+        if (show) {
+            var lab = "昵称: " + lanNickName("玩家");
+            try { setBtnLabel(lanNickBtn, lab); } catch (e2) { try { lanNickBtn.text = lab; } catch (e3) {} }
+            try { lanNickBtn.removeSelf(); overlay.addChild(lanNickBtn); } catch (e4) {}
+            try { lanNickBtn.zOrder = 999998; } catch (e5) {}
+        }
+    }
+    function lanApplyNickName(raw) {
+        var nn = String(raw == null ? "" : raw).replace(/\s+/g, "").substring(0, 10);
+        if (!nn) { showToast("昵称不能为空"); return false; }
+        try { Laya.LocalStorage.setItem("ETC_LAN_NICK", nn); } catch (e0) {}
+        try { window.localStorage && window.localStorage.setItem("ETC_LAN_NICK", nn); } catch (e1) {}
+        try { if (lanNickBtn) setBtnLabel(lanNickBtn, "昵称: " + nn); } catch (e2) {}
+        try {
+            if (lanLastRoom && lanLastRoom.mode && lanLastRoom.mode !== "idle") {
+                lanNickSaving = true;
+                lanCmd({ cmd: "rename", name: nn }, function (res) {
+                    lanNickSaving = false;
+                    try {
+                        if (res && res.room) lanSetRoom(res.room);
+                        if (res && res.ok === false && res.error) showToast(res.error);
+                        else if (res && res.ok) showToast("昵称已更新为：" + nn);
+                    } catch (eR) {}
+                    lanRefreshIfNeeded(true);
+                });
+            } else {
+                showToast("昵称已保存：" + nn + "（联机时队友头顶将显示）");
+            }
+        } catch (e3) {}
+        lanRefreshIfNeeded(true);
+        return true;
+    }
+    function lanPromptNickname() {
+        var cur = lanNickName("玩家");
+        var opened = false;
+        try { opened = openNativeTextInput("设置玩家昵称", cur, "text", "请输入昵称（最多10个字，联机时显示在头顶）", function (val) { lanApplyNickName(val); }); } catch (e0) { opened = false; }
+        if (!opened) {
+            try { var v = window.prompt("请输入玩家昵称（最多10个字）", cur); if (v !== null) lanApplyNickName(v); } catch (e1) { showToast("当前环境无法打开输入框，请使用电脑版/手机版设置昵称"); }
+        }
     }
 
     // ---------------- 真实局域网：Node.js 控制通道（PC: EventSource+fetch；Android: EtcNodeBridge） ----------------
@@ -45730,20 +45808,44 @@ window.__ETC_BOOT__ = function () {
         }
     }
 
+    function lanExitToChoice(msg, color, toastMsg) {
+        try { lanNet.joining = false; } catch (e0) {}
+        lanLeavePendingSelf = false;
+        try { lanOnCloseSide(); } catch (eSide) {}
+        try { if (lanFlow && lanFlow.active) lanStopMatch(false); } catch (e1) {}
+        try { lanStopMatch(false); } catch (e2) {}
+        lanLastRoom = { mode: "idle", phase: "idle", code: "", members: [], pendingLeaves: [] };
+        lanActive = true; lanUi = "choice";
+        lanMsg = msg || ""; lanMsgColor = color || C.red;
+        try { if (lanRoot) lanRoot.visible = true; } catch (e3) {}
+        try { lanShowUi("choice"); } catch (e4) {}
+        if (toastMsg) { try { showToast(toastMsg); } catch (e5) {} }
+    }
+    function lanPushChat(d) {
+        try {
+            if (!d) return;
+            lanChatLog.push({ id: String(d.id || ""), name: String(d.name || "玩家"), text: String(d.text || ""), ts: Number(d.ts) || Date.now() });
+            if (lanChatLog.length > 30) lanChatLog.splice(0, lanChatLog.length - 30);
+            if (lanSideLayer && lanSideLayer.visible && lanSideMode === "chat") lanRenderSide();
+        } catch (e0) {}
+    }
     function lanOnEvent(ev) {
         if (!ev || !ev.type) return;
         if (ev.type === "roomState") {
             var r = ev.room || ev;
             lanLastRoom = r;
+            if (r.mode === "idle") lanLeavePendingSelf = false;
+            if (lanMatchActive) { try { lanSyncHumanNamesFromRoom(r); } catch (eHn0) {} }
             if (lanActive && lanRoot && lanRoot.visible) {
                 if (lanUi === "lobby" || r.phase === "lobby") { if (lanUi === "choice" && r.phase === "lobby" && r.mode !== "idle") lanUi = "lobby"; lanRefreshIfNeeded(); }
             }
             if (lanNet.joining && r.mode === "client" && r.phase === "lobby") {
-                lanNet.joining = false; lanActive = true; lanUi = "lobby"; lanShowUi("lobby");
+                lanNet.joining = false; lanLeavePendingSelf = false; lanActive = true; lanUi = "lobby"; lanShowUi("lobby");
             }
             if (r.phase === "idle" && r.mode === "idle" && lanUi === "lobby" && lanActive) {
-                lanUi = "choice"; lanActive = false;
-                if (lanRoot) lanRoot.visible = false;
+                // 若刚收到房主解散/同意退出事件，则保留选择页提示，不直接隐藏
+                if (!lanNetDisconnected && !lanMsg) { lanUi = "choice"; lanActive = false; if (lanRoot) lanRoot.visible = false; }
+                else { lanUi = "choice"; lanShowUi("choice"); }
             }
         } else if (ev.type === "error") {
             if (lanNet.joining || lanActive) { lanStatus(ev.error || "联机错误", C.red); lanNet.joining = false; lanRefreshIfNeeded(true); }
@@ -45755,22 +45857,55 @@ window.__ETC_BOOT__ = function () {
             lanLastSnapshot = ev;
             lanOnSnapshotDiag(ev);
         } else if (ev.type === "evt") {
-            if (ev.kind === "disconnected") {
-                lanNet.joining = false;
-                if (lanMatchActive) {
-                    lanNetDisconnected = true;
-                    lanStopMatch(false);
-                    lanActive = true; lanUi = "choice";
-                    lanStatus("与房主的连接已断开，联机对局已结束", C.red);
-                    try { lanShowUi("choice"); } catch (eUi0) {}
-                } else if (lanActive && lanRoot && lanRoot.visible) {
-                    lanStatus("与房主的连接已断开", C.red);
-                    lanUi = "choice"; lanRefreshIfNeeded(true);
-                }
-                try { showToast("与房主的连接已断开"); } catch (e1) {}
+            if (ev.kind === "disconnected" || ev.kind === "hostClosed") {
+                var m1 = ev.kind === "hostClosed" ? "房主已解散房间并退出，队伍已自动解散" : "与房主的连接已断开，联机对局已结束";
+                lanNetDisconnected = true;
+                lanExitToChoice(m1, C.red, m1);
+            } else if (ev.kind === "leavePending") {
+                lanLeavePendingSelf = true;
+                try { showToast("已向房主申请退出对局，等待房主同意"); } catch (eLp) {}
+                lanRefreshIfNeeded(true);
+            } else if (ev.kind === "leaveDenied") {
+                lanLeavePendingSelf = false;
+                var md = (ev.data && ev.data.msg) || "房主拒绝了你的退出申请";
+                try { showToast(md); } catch (eLd) {}
+                lanRefreshIfNeeded(true);
+            } else if (ev.kind === "leaveApproved") {
+                lanNetDisconnected = false;
+                lanExitToChoice("房主已同意退出，你已离开对局", C.green, "房主已同意退出");
+            } else if (ev.kind === "chat") {
+                lanPushChat(ev.data);
+                if (ev.data) { try { showToast(String(ev.data.name || "玩家") + "：" + String(ev.data.text || "")); } catch (eCh) {} }
+            } else if (ev.kind === "giftReq") {
+                if (!lanFlow.isClient) { try { lanHostProcessGift(ev.data || {}); } catch (eGr) {} }
+            } else if (ev.kind === "giftDone") {
+                var gd = ev.data || {};
+                var gUnit = gd.unit === "gold2" ? "gold2" : "gold1";
+                var gUnitName = gUnit === "gold2" ? "蜜露" : "金币";
+                try {
+                    if (gd.ok) {
+                        // v39.1: 客户端本机钱包同步扣除/到账（房主已在房主进程完成对侧结算，广播只调整本机钱包，避免一边到账一边没变）
+                        if (lanFlow.isClient && lanFlow.active && gd.amount > 0) {
+                            var myVNow = Number(lanFlow.myVuh);
+                            if (myVNow >= 0) {
+                                if (gd.from === lanFlow.myId) {
+                                    if (gUnit === "gold2") fs.instance.wig.sln(myVNow, 0, -gd.amount); else fs.instance.wig.sln(myVNow, -gd.amount, 0);
+                                } else if (gd.to === lanFlow.myId) {
+                                    if (gUnit === "gold2") fs.instance.wig.sln(myVNow, 0, gd.amount); else fs.instance.wig.sln(myVNow, gd.amount, 0);
+                                }
+                            }
+                        }
+                        if (gd.to === (lanFlow.myId || "host")) showToast("收到 " + (gd.fromName || "队友") + " 赠送的" + gUnitName + " +" + gd.amount);
+                        else if (gd.from === (lanFlow.myId || "host")) showToast("已向队友赠送 " + gd.amount + " " + gUnitName);
+                    } else if ((gd.from === (lanFlow.myId || "host") || gd.to === (lanFlow.myId || "host")) && gd.msg) {
+                        showToast(gd.msg);
+                    }
+                } catch (eGd) {}
+                try { etcRefreshWalletUi(); } catch (eGu) {}
+                if (lanSideLayer && lanSideLayer.visible && lanSideMode === "gift") { try { lanRenderSide(); } catch (eGs) {} }
             } else if (ev.kind === "playerLeft") {
                 var leftId = ev.data && ev.data.id;
-                var leftName = "";
+                var leftName = (ev.data && ev.data.name) || "";
                 try {
                     var lr = lanLastRoom && lanLastRoom.members || [];
                     for (var li = 0; li < lr.length; li++) if (lr[li].id === leftId) leftName = lr[li].name;
@@ -45827,7 +45962,7 @@ window.__ETC_BOOT__ = function () {
             for (var i = 0; i < hosts.length && i < 4; i++) {
                 (function (h) {
                     var row = mkGameBtn(lanBody, 24, y, 592, 52, "房号 " + h.code + " · 房主 " + (h.hostName || "?") + " · " + h.members + "/6 人  → 加入", "UI/btn_3.png", 16, function () {
-                        lanCodeInput = String(h.code || ""); lanJoinRoom(lanCodeInput);
+                        lanCodeInput = String(h.code || ""); lanJoinRoom(lanCodeInput, h);
                     });
                     y += 58;
                 })(hosts[i]);
@@ -45881,7 +46016,7 @@ window.__ETC_BOOT__ = function () {
             for (var i = 0; i < hosts.length && i < 2; i++) {
                 (function (h) {
                     mkGameBtn(lanBody, 34, btnY + 100 + i * 58, 574, 50, "房号 " + h.code + " · " + (h.hostName || "房主") + " · " + h.members + "/6 人 → 加入", "UI/btn_3.png", 16, function () {
-                        lanCodeInput = String(h.code || ""); lanRender(); lanJoinRoom(lanCodeInput);
+                        lanCodeInput = String(h.code || ""); lanRender(); lanJoinRoom(lanCodeInput, h);
                     });
                 })(hosts[i]);
             }
@@ -45908,7 +46043,22 @@ window.__ETC_BOOT__ = function () {
         drawBox(bar, 592, 50, 12, "#122033", "#3b5a86", 1.5); lanBody.addChild(bar);
         txt(bar, "真人 " + humans + "/6 · 已准备 " + readyCount + "/" + humans + " · AI 补位 " + (6 - humans) + " 位 · 猎梦者：AI", 14, 0, 564, 50, 16, "#ffe08a", "left", true);
         var myId = r.myId || "";
+        var me = lanMyMember();
+        var isHost = lanIsHost() || (me && me.host);
+        var pending = Array.isArray(r.pendingLeaves) ? r.pendingLeaves : [];
         var y0 = 66;
+        if (isHost && pending.length) {
+            for (var pi = 0; pi < pending.length && pi < 3; pi++) {
+                (function (req, idx) {
+                    var rb = new Laya.Sprite(); rb.pos(24, y0 + idx * 58); rb.size(592, 52); rb.mouseEnabled = false;
+                    drawBox(rb, 592, 52, 12, "#3a2a18", "#ffb86b", 1.8); lanBody.addChild(rb);
+                    txt(rb, "玩家「" + (req.name || req.id) + "」申请退出对局", 14, 0, 330, 52, 16, "#ffe8b8", "left", true);
+                    mkGameBtn(rb, 360, 6, 104, 40, "同意", "StartGameUI/select_0.png", 15, function () { lanApproveLeave(req.id, true); });
+                    mkGameBtn(rb, 474, 6, 104, 40, "拒绝", "UI/btn_3.png", 15, function () { lanApproveLeave(req.id, false); });
+                })(pending[pi], pi);
+            }
+            y0 += Math.min(3, pending.length) * 58 + 10;
+        }
         for (var s = 0; s < 6; s++) {
             var m = members[s];
             var card = new Laya.Sprite(); card.pos(24, y0 + s * 74); card.size(592, 66); card.mouseEnabled = false;
@@ -45922,14 +46072,15 @@ window.__ETC_BOOT__ = function () {
                 var tags = "";
                 if (m.host) tags += "【房主】";
                 if (m.id === myId) tags += "【我】";
-                var nm = txt(card, tags + m.name, 70, 6, 330, 28, 19, "#ffffff", "left", true);
+                txt(card, tags + (m.name || "玩家"), 70, 6, 360, 28, 19, "#ffffff", "left", true);
                 var role = m.host ? "真人玩家 · 房主（开始对局）" : "真人玩家" + (m.id === myId ? " · 本机" : "");
-                txt(card, role, 70, 36, 330, 22, 13.5, "#9fc4f0", "left", false);
-                var stTxt = m.host ? "房主" : (m.ready ? "已准备 ✓" : "未准备");
-                var stCol = m.host ? "#ffd166" : (m.ready ? "#57d6a2" : "#ffb86b");
+                txt(card, role, 70, 36, 360, 22, 13.5, "#9fc4f0", "left", false);
+                var leaveReq = null; for (var pr = 0; pr < pending.length; pr++) if (pending[pr].id === m.id) leaveReq = pending[pr];
+                var stTxt = m.host ? "房主" : (leaveReq ? "申请退出中" : (m.ready ? "已准备 ✓" : "未准备"));
+                var stCol = m.host ? "#ffd166" : (leaveReq ? "#ffb86b" : (m.ready ? "#57d6a2" : "#ffb86b"));
                 var stBox = new Laya.Sprite(); stBox.pos(466, 16); stBox.size(112, 34); stBox.mouseEnabled = false;
                 drawBox(stBox, 112, 34, 9, m.host ? "#3b2f14" : (m.ready ? "#173c2f" : "#3a2a18"), stCol, 1.6);
-                txt(stBox, stTxt, 0, 0, 112, 34, 15, stCol, "center", true);
+                txt(stBox, stTxt, 0, 0, 112, 34, 14, stCol, "center", true);
                 card.addChild(stBox);
             } else {
                 txt(card, "AI 补位（开局自动补满 6 名幸存者）", 70, 8, 450, 26, 17, "#6f8aa8", "left", true);
@@ -45940,11 +46091,13 @@ window.__ETC_BOOT__ = function () {
                 card.addChild(aiBox);
             }
         }
-        var ctrlY = 66 + 6 * 74 + 10;
-        var me = lanMyMember();
-        var isHost = lanIsHost() || (me && me.host);
+        var ctrlY = y0 + 6 * 74 + 10;
+        var inMatchNow = !!(r.phase === "playing" && lanMatchActive);
         if (isHost) {
-            if (r.phase === "playing") {
+            if (inMatchNow) {
+                mkGameBtn(lanBody, 24, ctrlY, 592, 58, "对局进行中 · 返回游戏", "StartGameUI/select_0.png", 20, function () { lanClose(); });
+                txt(lanBody, "队友的退出申请会显示在上方；房主点击『解散房间并退出』会立即通知所有队员自动退出", 24, ctrlY + 64, 592, 24, 13.5, C.gold, "center", true);
+            } else if (r.phase === "playing") {
                 mkGameBtn(lanBody, 24, ctrlY, 592, 64, "返回大厅 · 准备下一局", "StartGameUI/select_0.png", 21, function () { lanReturnLobby(); });
                 txt(lanBody, "上一局已结束：点击返回大厅（房号不变），成员重新准备后即可开启下一局", 24, ctrlY + 70, 592, 24, 14, C.gold, "center", true);
             } else {
@@ -45957,19 +46110,31 @@ window.__ETC_BOOT__ = function () {
         } else {
             var inPlay = (r.phase === "playing");
             var myReady = !!(me && me.ready);
-            mkGameBtn(lanBody, 24, ctrlY, 592, 64, inPlay ? "上一局已结束 · 等待房主返回大厅" : (myReady ? "取消准备" : "准备（全员准备后房主开始）"), (inPlay || myReady) ? "UI/btn_3.png" : "StartGameUI/select_0.png", 21, function () {
-                if (inPlay) { lanStatus("上一局已结束，等待房主返回大厅后重新准备", C.gold); lanRefreshIfNeeded(true); return; }
-                lanSetReady(!myReady);
-            });
-            txt(lanBody, inPlay ? "等待房主点击『返回大厅 · 准备下一局』，随后重新准备即可" : (myReady ? "你已准备，等待房主点击『开始对局』..." : "请点击『准备』，等待房主开始对局"), 24, ctrlY + 70, 592, 24, 14, (inPlay || myReady) ? C.green : C.gold, "center", true);
-            mkGameBtn(lanBody, 24, ctrlY + 104, 286, 50, "刷新大厅状态", "UI/btn_3.png", 16, function () { lanRefreshLobby(); });
-            mkGameBtn(lanBody, 330, ctrlY + 104, 286, 50, "退出房间", "UI/btn_3.png", 16, function () { lanLeave(); });
+            if (inMatchNow) {
+                var pendingSelf = lanLeavePendingSelf || false;
+                for (var pself = 0; pself < pending.length; pself++) if (pending[pself].id === myId) pendingSelf = true;
+                mkGameBtn(lanBody, 24, ctrlY, 592, 64, pendingSelf ? "已申请退出 · 等待房主同意..." : "申请退出对局（需房主同意）", "UI/btn_3.png", 20, function () {
+                    if (pendingSelf) { try { showToast("退出申请已发送，请等待房主同意"); } catch (ePs) {} return; }
+                    lanLeave();
+                });
+                txt(lanBody, pendingSelf ? "已向房主发送退出申请，房主同意后会自动退出对局" : "队员对局中退出需经房主同意；房主解散房间时全员自动退出", 24, ctrlY + 70, 592, 24, 14, pendingSelf ? C.green : C.gold, "center", true);
+                mkGameBtn(lanBody, 24, ctrlY + 104, 286, 50, "返回游戏（对局进行中）", "StartGameUI/select_0.png", 16, function () { lanClose(); });
+                mkGameBtn(lanBody, 330, ctrlY + 104, 286, 50, "刷新大厅状态", "UI/btn_3.png", 16, function () { lanRefreshLobby(); });
+            } else {
+                mkGameBtn(lanBody, 24, ctrlY, 592, 64, inPlay ? "上一局已结束 · 等待房主返回大厅" : (myReady ? "取消准备" : "准备（全员准备后房主开始）"), (inPlay || myReady) ? "UI/btn_3.png" : "StartGameUI/select_0.png", 21, function () {
+                    if (inPlay) { lanStatus("上一局已结束，等待房主返回大厅后重新准备", C.gold); lanRefreshIfNeeded(true); return; }
+                    lanSetReady(!myReady);
+                });
+                txt(lanBody, inPlay ? "等待房主点击『返回大厅 · 准备下一局』，随后重新准备即可" : (myReady ? "你已准备，等待房主点击『开始对局』..." : "请点击『准备』，等待房主开始对局"), 24, ctrlY + 70, 592, 24, 14, (inPlay || myReady) ? C.green : C.gold, "center", true);
+                mkGameBtn(lanBody, 24, ctrlY + 104, 286, 50, "刷新大厅状态", "UI/btn_3.png", 16, function () { lanRefreshLobby(); });
+                mkGameBtn(lanBody, 330, ctrlY + 104, 286, 50, "退出房间", "UI/btn_3.png", 16, function () { lanLeave(); });
+            }
         }
         var tipY = ctrlY + 164;
-        var tip = txt(lanBody, "• 同一 Wi-Fi：手机/电脑连同一个路由器即可互相联机，手机和电脑可以混在一起开局。\n• 房主点击开始后，所有成员自动进入游戏（无需各自点开始），真人玩家会自动进入预留房间。\n• 真人头顶显示『真人』标签，AI 无标签；门等级、床、金币、猎梦者由房主实时同步。\n• 房号 " + code + " 只在本局有效；解散或退出后需重新创建。", 24, tipY, 592, 112, 13, "#8fa6c4", "left", false);
+        var tip = txt(lanBody, "• 同一 Wi-Fi：手机/电脑连同一个路由器即可互相联机，PC 与手机可混房开局。\n• 房主开始后所有成员自动进入经典模式，真人按房间席位各自进入房间；客户端由房主权威同步世界。\n• 真人头顶显示『自定义昵称 · 真人』；主菜单左上角可设置昵称。右上角『连麦』实时文字喊话，『送礼』可实时转金币。\n• 队员对局中退出需房主在『大厅』或对局顶部提示条里点『同意』；房主解散后全员自动退出。", 24, tipY, 592, 130, 12.5, "#8fa6c4", "left", false);
         tip.wordWrap = true; tip.leading = 4;
-        if (lanMsg) txt(lanBody, lanMsg, 24, tipY + 118, 592, 40, 14, lanMsgColor, "center", true);
-        txt(lanBody, "修改人：ETC · 内嵌 Node.js 内核 · 真实局域网联机", 24, 972, 592, 22, 11.5, C.dim, "center", false);
+        if (lanMsg) txt(lanBody, lanMsg, 24, tipY + 136, 592, 36, 13.5, lanMsgColor, "center", true);
+        txt(lanBody, "修改人：ETC · 内嵌 Node.js 内核 · 真实局域网联机 v39", 24, 972, 592, 22, 11.5, C.dim, "center", false);
     }
 
     // ---------------- 大厅操作 ----------------
@@ -45982,7 +46147,7 @@ window.__ETC_BOOT__ = function () {
         lanEnsureRoot();
         if (!lanRoot) return;
         var r = lanLastRoom;
-        if (r && r.mode && r.mode !== "idle" && r.phase === "lobby") { lanActive = true; lanUi = "lobby"; lanShowUi("lobby"); }
+        if (r && r.mode && r.mode !== "idle" && (r.phase === "lobby" || r.phase === "playing")) { lanActive = true; lanUi = "lobby"; lanShowUi("lobby"); }
         else {
             lanActive = true;
             if (lanNet.mode === "web" && lanNet.helperAvailable === false) lanStatus(LAN_WEB_UNAVAILABLE_MSG, C.gold);
@@ -45994,14 +46159,53 @@ window.__ETC_BOOT__ = function () {
         if (lanRoot) lanRoot.visible = false;
         lanActive = false;
     }
+    function lanApproveLeave(id, approve) {
+        if (!lanIsHost()) { try { showToast("只有房主可以审批退出申请"); } catch (e0) {} return; }
+        lanCmd({ cmd: "leaveApprove", id: id, approve: !!approve }, function (res) {
+            if (res && res.room) { lanLastRoom = res.room; }
+            if (res && res.ok) {
+                try { showToast(approve ? "已同意该队员退出" : "已拒绝该队员的退出申请"); } catch (e1) {}
+            } else {
+                try { showToast((res && res.error) || "审批失败"); } catch (e2) {}
+            }
+            lanRefreshIfNeeded(true);
+        });
+    }
     function lanLeave() {
         if (lanShadow && lanShadow.isMirror) { lanShadowStop(); }
-        lanStopMatch(true);
+        var r = lanLastRoom;
         lanNet.joining = false;
+        if (r && r.mode === "client" && r.phase === "playing") {
+            if (lanLeavePendingSelf) { try { showToast("已提交退出申请，请等待房主同意"); } catch (eLp0) {} return; }
+            lanStatus("正在向房主发送退出申请...", C.gold);
+            lanRefreshIfNeeded(true);
+            lanCmd({ cmd: "leave" }, function (res) {
+                if (res && res.ok && res.pending) {
+                    lanLeavePendingSelf = true;
+                    lanStatus("已向房主申请退出对局，等待房主同意...", C.gold);
+                    try { showToast("已发送退出申请，等待房主同意"); } catch (eLp1) {}
+                    lanRefreshIfNeeded(true);
+                } else if (res && res.ok) {
+                    lanLastRoom = null; lanLastSnapshot = null; lanLeavePendingSelf = false;
+                    lanStopMatch(true); lanOnCloseSide();
+                    lanStatus("已退出房间", C.muted);
+                    lanActive = true; lanUi = "choice"; lanShowUi("choice");
+                    lanRefreshIfNeeded(true);
+                } else {
+                    lanStatus((res && res.error) || "退出申请发送失败，请重试", C.red);
+                    lanRefreshIfNeeded(true);
+                }
+            });
+            return;
+        }
+        lanStopMatch(true);
+        lanOnCloseSide();
+        lanLeavePendingSelf = false;
         lanCmd({ cmd: "leave" }, function (res) {
             lanLastRoom = null; lanLastSnapshot = null;
             lanStatus("已退出/解散房间，房号已销毁", C.muted);
-            lanActive = true; lanUi = "choice"; lanRender();
+            lanActive = true; lanUi = "choice"; lanShowUi("choice");
+            lanRefreshIfNeeded(true);
         });
     }
     function lanRefreshLobby() {
@@ -46030,6 +46234,8 @@ window.__ETC_BOOT__ = function () {
         lanInitNet();
         if (lanNet.busy) return;
         lanNet.busy = true;
+        lanLeavePendingSelf = false; lanNetDisconnected = false; lanHandledStartSeq = 0;
+        try { lanStopMatch(true); lanOnCloseSide(); } catch (eCr0) {}
         lanStatus("正在启动内嵌 Node.js 并创建房间...", C.gold);
         lanRender();
         lanCmd({ cmd: "host", name: lanNickName("房主") }, function (res) {
@@ -46052,7 +46258,7 @@ window.__ETC_BOOT__ = function () {
         lanNet.discovering = true;
         lanStatus("正在通过 UDP 广播搜索同一 Wi-Fi 下的房间...", C.gold);
         lanRefreshIfNeeded(true);
-        lanCmd({ cmd: "discover", code: "", timeout: 900 }, function (res) {
+        lanCmd({ cmd: "discover", code: "", timeout: 2400 }, function (res) {
             lanNet.discovering = false;
             if (res && res.ok) {
                 lanNet.hosts = res.hosts || [];
@@ -46063,17 +46269,29 @@ window.__ETC_BOOT__ = function () {
             lanRefreshIfNeeded(true);
         });
     }
-    function lanJoinRoom(code) {
+    function lanJoinRoom(code, hostInfo) {
         lanInitNet();
         code = String(code || "").replace(/[^0-9]/g, "").slice(0, 5);
         if (code.length !== 5) { lanStatus("请输入 5 位数字房号", C.red); lanRefreshIfNeeded(true); return; }
         if (lanNet.joining) return;
         lanNet.joining = true;
+        lanLeavePendingSelf = false; lanNetDisconnected = false; lanHandledStartSeq = 0;
+        try { lanStopMatch(true); lanOnCloseSide(); } catch (eJr0) {}
         lanCodeInput = code;
         lanActive = true;
         lanStatus("正在通过局域网 UDP 搜索房号 " + code + " 并连接房主...", C.gold);
         if (lanUi !== "join") { lanUi = "join"; lanShowUi("join"); } else lanRender();
-        lanCmd({ cmd: "join", name: lanNickName("玩家"), code: code }, function (res) {
+        if (!hostInfo && lanNet.hosts && lanNet.hosts.length) {
+            for (var hh0 = 0; hh0 < lanNet.hosts.length; hh0++) if (lanNet.hosts[hh0] && String(lanNet.hosts[hh0].code) === code && lanNet.hosts[hh0].host) { hostInfo = lanNet.hosts[hh0]; break; }
+        }
+        var joinCmd = { cmd: "join", name: lanNickName("玩家"), code: code };
+        if (hostInfo && hostInfo.host) {
+            joinCmd.host = String(hostInfo.host).replace(/^::ffff:/, "");
+            joinCmd.port = Number(hostInfo.tcpPort || hostInfo.port) || 0;
+            if (hostInfo.hostName) joinCmd.hostName = String(hostInfo.hostName);
+            lanStatus("正在通过局域网直连房主 " + joinCmd.host + ":" + joinCmd.port + " · 房号 " + code + "...", C.gold);
+        }
+        lanCmd(joinCmd, function (res) {
             lanNet.joining = false;
             if (res && res.ok && res.room) {
                 lanSetRoom(res.room);
@@ -46237,6 +46455,9 @@ window.__ETC_BOOT__ = function () {
         lanFlow.clickedStart = false;
         lanFlow.clickedReady = false;
         lanNetDisconnected = false;
+        lanLeavePendingSelf = false;
+        lanChatLog = []; lanChatOpen = false;
+        try { lanOnCloseSide(); } catch (eSide0) {}
         lanActive = false;
         if (lanRoot) lanRoot.visible = false;
         try { showToast("联机对局已开始，所有成员自动进入中..."); } catch (e) {}
@@ -46286,25 +46507,40 @@ window.__ETC_BOOT__ = function () {
     function lanEnsureLabel(vuh, name) {
         var layer = lanLabelLayer(lanFlow.localEnt);
         if (!layer) return null;
+        var label = String(name || "真人").substring(0, 10) + " · 真人";
+        var wantW = Math.max(104, Math.min(244, 36 + label.length * 21));
         var rec = lanLabels[vuh];
         if (!rec || rec.box.destroyed || !rec.box.parent) {
             var box = new Laya.Sprite();
             box.name = "etc_lan_human_tag_" + vuh;
-            box.size(72, 30); box.mouseEnabled = false;
-            box.graphics.drawRect(0, 0, 72, 30, "#07140f");
-            box.graphics.drawRect(0, 0, 72, 30, null, "#59e3b0", 2.2);
+            box.size(wantW, 32); box.mouseEnabled = false;
             var t = new Laya.Text();
-            t.text = "真人"; t.fontSize = 20; t.bold = true; t.color = "#c9ffe9";
-            t.align = "center"; t.valign = "middle"; t.width = 72; t.height = 30;
+            t.text = label; t.fontSize = 19; t.bold = true; t.color = "#c9ffe9";
+            t.align = "center"; t.valign = "middle"; t.width = wantW; t.height = 32;
             t.x = 0; t.y = 0; t.mouseEnabled = false;
             box.addChild(t);
             try { box.zOrder = 200000; } catch (e0) {}
             layer.addChild(box);
-            rec = { box: box, vuh: vuh, txt: t };
+            rec = { box: box, vuh: vuh, txt: t, label: label, w: wantW };
             lanLabels[vuh] = rec;
+        } else if (rec.label !== label) {
+            rec.label = label; rec.w = wantW;
+            try { rec.txt.text = label; rec.txt.width = wantW; rec.box.size(wantW, 32); } catch (eLb) {}
         }
-        try { rec.box.visible = true; rec.box.zOrder = 200000; } catch (e1) {}
+        try {
+            rec.box.graphics.clear();
+            rec.box.graphics.drawRect(0, 0, rec.w, 32, "#07140f");
+            rec.box.graphics.drawRect(0, 0, rec.w, 32, null, "#59e3b0", 2.2);
+            rec.box.visible = true; rec.box.zOrder = 200000;
+        } catch (e1) {}
         return rec;
+    }
+    function lanEntityForVuh(vuh) {
+        try {
+            if (lanFlow.localEnt && lanFlow.myVuh === vuh) return lanFlow.localEnt;
+            for (var i = 0; i < (lanFlow.remotes || []).length; i++) if (lanFlow.remotes[i].human && lanFlow.remotes[i].human.vuh === vuh) return lanFlow.remotes[i].entity;
+        } catch (e0) {}
+        return null;
     }
     function lanRemoveLabelsExcept(keepVuhs) {
         for (var k in lanLabels) {
@@ -46315,26 +46551,31 @@ window.__ETC_BOOT__ = function () {
     }
     function lanUpdateLabels() {
         if (!lanMatchActive) return;
-        // 延迟补建标签：对局刚创建时 zue.parent 可能还没挂到地图层
+        // 延迟补建/更新标签：对局刚创建时 zue.parent 可能还没挂到地图层
         if (lanFlow.humans && lanFlow.humans.length) {
             for (var hi = 0; hi < lanFlow.humans.length; hi++) {
                 var hh = lanFlow.humans[hi];
-                if (!lanLabels[hh.vuh]) lanEnsureLabel(hh.vuh, hh.name);
+                var cur = lanLabels[hh.vuh];
+                var want = String(hh.name || "真人").substring(0, 10) + " · 真人";
+                if (!cur || cur.label !== want) lanEnsureLabel(hh.vuh, hh.name);
             }
         }
         for (var vuhStr in lanLabels) {
             var rec = lanLabels[vuhStr]; if (!rec || !rec.box) continue;
             var vuh = Number(vuhStr);
             var anchor = lanAnchorForVuh(vuh);
+            var ent = lanEntityForVuh(vuh);
             var ax, ay;
-            if (anchor) { ax = anchor.x; ay = anchor.y; }
-            else {
-                var ent = (lanFlow.localEnt && lanFlow.myVuh === vuh) ? lanFlow.localEnt : null;
-                if (!ent) for (var i = 0; i < lanFlow.remotes.length; i++) if (lanFlow.remotes[i].human.vuh === vuh) ent = lanFlow.remotes[i].entity;
-                if (ent) { ax = ent.x; ay = ent.y - 30; } else { rec.box.visible = false; continue; }
-            }
+            // v39: 真人离床走动时标签跟随实体真实位置；躺床/不可见时才锚定床位
+            if (ent && !ent.bed && ent.zue && ent.zue.visible !== false) {
+                ax = ent.x; ay = ent.y - 28;
+            } else if (anchor) {
+                ax = anchor.x; ay = anchor.y;
+            } else if (ent) {
+                ax = ent.x; ay = ent.y - 28;
+            } else { rec.box.visible = false; continue; }
             rec.box.visible = true;
-            rec.box.x = Math.round(ax - 36);
+            rec.box.x = Math.round(ax - rec.w / 2);
             rec.box.y = Math.round(ay - 170);
             try { rec.box.zOrder = 200000; } catch (eZ) {}
         }
@@ -46348,12 +46589,19 @@ window.__ETC_BOOT__ = function () {
         if (!ent) return;
         ent.__etcLanHuman = true;
         ent.__etcLanVuh = human.vuh;
+        ent.__etcLanName = String(human.name || "真人");
         ent.evy = isLocal ? true : false;
-        ent.name = isLocal ? "我" : String(human.name || "真人");
-        if (!isLocal) {
-            try { ent.vuh = human.vuh; var bd = lanGetBed(human.vuh); if (bd) ent.bed = bd; } catch (e0) {}
+        try { ent.name = String(human.name || (isLocal ? "我" : "真人")); } catch (eNm) {}
+        if (isLocal) {
+            // 本地实体：vuh 使用分配席位；床由官方 yuf.jwa(bed) 进入，绝不能提前写 ent.bed 跳过进房
+            try { ent.vuh = human.vuh; } catch (eL0) {}
+            try { if (ent.player) ent.player.visible = true; } catch (eL1) {}
+        } else {
+            // v39.1: 远端真人默认站在分配床位旁边显示真实角色，不预先隐藏成空气；躺床时再由快照切回床位
+            try { ent.vuh = human.vuh; ent.bed = null; } catch (e0) {}
             var an = lanAnchorForVuh(human.vuh);
-            if (an) { try { ent.x = an.x; ent.y = an.y; ent.zue.visible = true; } catch (e1) {} }
+            if (an) { try { ent.x = an.x; ent.y = an.y + 32; if (ent.zue) ent.zue.visible = true; } catch (e1) {} }
+            try { if (ent.player) ent.player.visible = true; } catch (e2) {}
         }
     }
     function laneAssignEntityToVuh(ent, vuh) {
@@ -46377,25 +46625,38 @@ window.__ETC_BOOT__ = function () {
         if (!me) { me = humans[0]; myId = me.id; }
         lanFlow.myId = myId;
         lanFlow.myHuman = me;
-        lanFlow.myVuh = me.vuh;
+        lanFlow.myVuh = Number(me.vuh);
         lanFlow.isClient = (myId !== "host") && !(r.mode === "host");
         lanFlow.humans = humans;
-        lanFlow.localEnt = rsi.uru[0];
+        lanFlow.enteredVuh = -1;
+        try { lanPrepareHumanRooms(humans.map(function (x) { return Number(x.vuh); })); } catch (ePrep) {}
+        // v39: 本地可控角色永远取 bcc.player（不是硬编码 uru[0]）；远端真人映射到其余实体，绝不占用本地身体
+        var localEnt = rsi.player || rsi.uru[0];
+        lanFlow.localEnt = localEnt;
         lanFlow.remotes = [];
-        var remoteIdx = 1;
+        var usedEnt = [];
         for (var h = 0; h < humans.length; h++) {
             var hu = humans[h];
-            if (hu.id === myId) { laneEnsureHumanEntity(rsi.uru[0], hu, true); continue; }
-            var ent = rsi.uru[remoteIdx++];
-            if (ent) {
-                laneEnsureHumanEntity(ent, hu, false);
-                lanFlow.remotes.push({ human: hu, entity: ent, applied: false });
+            if (hu.id === myId) { laneEnsureHumanEntity(localEnt, hu, true); usedEnt.push(localEnt); break;
             }
+        }
+        var remotePool = [];
+        for (var up = 0; up < rsi.uru.length; up++) if (rsi.uru[up] && rsi.uru[up] !== localEnt) remotePool.push(rsi.uru[up]);
+        var remoteIdx = 0;
+        for (var h2 = 0; h2 < humans.length; h2++) {
+            var hu2 = humans[h2];
+            if (hu2.id === myId) continue;
+            var ent = remotePool[remoteIdx++];
+            if (!ent) continue;
+            laneEnsureHumanEntity(ent, hu2, false);
+            lanFlow.remotes.push({ human: hu2, entity: ent, applied: false });
+            usedEnt.push(ent);
         }
         // 标记 AI 实体（未分配的）不能带真人标签
         for (var u = 0; u < rsi.uru.length; u++) {
             var e = rsi.uru[u];
-            if (e && !e.__etcLanHuman) { e.__etcLanAI = true; }
+            if (!e) continue;
+            if (!e.__etcLanHuman) { e.__etcLanAI = true; }
         }
         // AI 控制器过滤：房主只保留本地 AI，客户端全部冻结（AI 位置由房主同步镜像）
         window.__ETC_LAN_AI_FILTER__ = function (list) {
@@ -46439,21 +46700,123 @@ window.__ETC_BOOT__ = function () {
             showToast("已进入真实局域网对局：你的真人标签已显示（房间 " + me.vuh + "）");
         } catch (e3) {}
     }
+    function lanHostFixAiBeds() {
+        try {
+            if (lanFlow.isClient) return false;
+            var ha = window.__ETC_YA__ && window.__ETC_YA__.cyf, sa = ha && ha.ovs;
+            var y = sa && sa.yfa; if (!y || !Array.isArray(y.player)) return false;
+            var humanSet = {};
+            for (var hi = 0; hi < (lanFlow.humans || []).length; hi++) humanSet[Number(lanFlow.humans[hi].vuh)] = true;
+            var used = {};
+            for (var hv in humanSet) used[hv] = true;
+            for (var i0 = 0; i0 < y.player.length; i0++) {
+                var ai0 = y.player[i0]; if (!ai0 || ai0.__etcLanHuman) continue;
+                var b0 = y.bed && y.bed[i0]; if (!b0) continue;
+                var v0 = (b0.hxh && b0.hxh.vuh >= 0) ? Number(b0.hxh.vuh) : Number(b0.vuh);
+                if (!humanSet[v0]) used[v0] = true;
+            }
+            var changed = false;
+            for (var i = 0; i < y.player.length; i++) {
+                var ai = y.player[i]; if (!ai || ai.__etcLanHuman) continue;
+                var b = y.bed && y.bed[i]; if (!b) continue;
+                var bv = (b.hxh && b.hxh.vuh >= 0) ? Number(b.hxh.vuh) : Number(b.vuh);
+                if (!humanSet[bv]) continue;
+                var alt = null, av = -1;
+                for (var v = 0; v < 12; v++) {
+                    if (humanSet[v] || used[v]) continue;
+                    var cand = lanGetBed(v);
+                    if (!cand || cand.umd === false || cand.isOpen || (cand.hxh && cand.hxh.evy)) continue;
+                    alt = cand; av = v; break;
+                }
+                if (!alt) continue;
+                var tgt = (alt.few && alt.few.isOpen) ? alt : (alt.few || alt);
+                try {
+                    y.bed[i] = alt; y.target[i] = tgt; y.path[i] = null;
+                    used[av] = true; changed = true;
+                    if (sa && typeof sa.qpw === "function") sa.qpw(i);
+                    try { console.log("ETC LAN AI redirect i=" + i + " vuh " + bv + " -> " + av + " name=" + ai.name); } catch (eR0) {}
+                } catch (eR) {}
+            }
+            return changed;
+        } catch (eF) { try { console.warn("ETC LAN fix AI beds", eF); } catch (eF2) {} return false; }
+    }
+    function lanPrepareHumanRooms(vuhs) {
+        try {
+            var rsi = window.__ETC_YA__ && window.__ETC_YA__.bcc;
+            if (!rsi || !rsi.uru) return;
+            var set = {};
+            for (var i = 0; i < vuhs.length; i++) set[Number(vuhs[i])] = true;
+            // 把误占了真人房间的 AI 挪到其它空房间，防止真人房间被 AI 占用导致床不可用/人物空气
+            for (var u = 0; u < rsi.uru.length; u++) {
+                var ent = rsi.uru[u];
+                if (!ent || ent === rsi.player || ent.__etcLanHuman) continue;
+                if (!ent.bed) continue; // 只处理已经真正占床的 AI；未占床的 AI vuh 字段尚未初始化，绝不能当占房踢走
+                var entBedV = (ent.bed.hxh && ent.bed.hxh.vuh >= 0) ? Number(ent.bed.hxh.vuh) : Number(ent.vuh);
+                if (!set[entBedV]) continue;
+                var alt = null;
+                for (var v = 0; v < 12; v++) {
+                    if (set[v]) continue;
+                    var cand = lanGetBed(v);
+                    if (cand && cand.umd !== false && !(cand.hxh && cand.hxh.evy)) { alt = cand; break; }
+                }
+                if (alt) {
+                    var av = alt.hxh && alt.hxh.vuh >= 0 ? alt.hxh.vuh : alt.vuh;
+                    try { ent.bed = alt; ent.vuh = av; ent.tyd = av; ent.x = alt.x; ent.y = alt.y; if (ent.player) ent.player.visible = false; } catch (eAlt) {}
+                    try { alt.isOpen = true; } catch (eAlt2) {}
+                } else {
+                    try { ent.bed = null; ent.vuh = -1; ent.tyd = -1; ent.x = 2025; ent.y = 1935; ent.player.visible = false; } catch (eNoAlt) {}
+                }
+            }
+            // 真人被分配的床恢复为“可上床”状态（isOpen=false 才能被官方 ior 正常起床）
+            for (var k = 0; k < vuhs.length; k++) {
+                var b = lanGetBed(vuhs[k]);
+                if (!b) continue;
+                try { b.isOpen = false; } catch (eO) {}
+                try {
+                    var hadLv = Number(b.level) || 0;
+                    if (hadLv > 1) { b.level = 1; if (b.cms) b.cms.skin = "build/bed_1.png"; }
+                } catch (eLv) {}
+            }
+            try { lanHostFixAiBeds(); } catch (eFix0) {}
+        } catch (e) { try { console.warn("ETC LAN prepare rooms", e); } catch (e2) {} }
+    }
     function lanEnterMyRoom() {
         try {
-            var vuh = lanFlow.myVuh;
-            if (vuh === undefined || vuh < 0) return;
+            var vuh = Number(lanFlow.myVuh);
+            if (!(vuh >= 0)) return;
             var p = window.__ETC_YA__.bcc.player;
             if (!p || !p.player) return; // 角色骨架/组件尚未就绪，由 tick 重试
-            if (p.vuh === vuh && p.bed) return; // 已进房
             var bed = lanGetBed(vuh);
             if (!bed) return;
-            try { p.x = bed.x; p.y = bed.y + 30; } catch (ePos) {}
+            // 已分配并站立（未躺床）时不要重复上床，否则玩家永远无法移动
+            if (p.vuh === vuh && !p.bed && p.player.visible !== false && lanFlow.enteredVuh === vuh) return;
             var yuf = etcGetGameMap().nsd.yuf;
-            if (yuf && typeof yuf.jwa === "function") {
-                yuf.jwa(bed);
+            if (!yuf) return;
+            // 若之前误进了别的床，先正常起床再进入房主分配的房间
+            if (p.bed && p.bed !== bed) {
+                try { p.bed.isOpen = false; if (typeof yuf.ior === "function") yuf.ior(p.bed); } catch (eUp) {}
+                if (p.bed) { try { p.bed = null; if (p.player) p.player.visible = true; } catch (eUp2) {} }
+            }
+            try { bed.isOpen = false; if (bed.cms) bed.cms.skin = "build/bed_1.png"; p.x = bed.x; p.y = bed.y + 40; } catch (ePos) {}
+            if (typeof yuf.jwa === "function") {
+                if (p.bed && p.bed !== bed) { try { p.bed = null; } catch (eClr) {} }
+                try { yuf.jwa(bed); } catch (eJwa) { try { console.warn("ETC LAN jwa", eJwa); } catch (eJwa2) {} }
+                // v39.1: 官方 jwa 只是“上床/占房”；占房后立刻按官方 ior 起床逻辑站起（不能睡在床里导致无法移动/看不到人）
+                try { bed.isOpen = false; } catch (eOpen0) {}
+                try { if (typeof yuf.ior === "function") yuf.ior(bed); } catch (eIor) {}
+                try {
+                    if (p.bed) p.bed = null;
+                    if (p.player) p.player.visible = true;
+                    if (p.yxn && typeof p.yxn.play === "function") p.yxn.play(0, true);
+                    p.vuh = vuh; p.tyd = vuh;
+                    p.x = bed.x; p.y = bed.y + 40;
+                    // v39.1: 这是脚本主动传送进房（超过 1.5 格），必须清掉旧的合法地板记录，
+                    // 否则防穿墙会把这次传送误判成穿墙，40ms 后把真人拉回走廊出生点 (2025,1935)。
+                    try { if (p.player) { delete p.player.__etcLastOk; p.player.__etcLastOk = { x: p.x, y: p.y, ref: etcMapBounds().nio, cols: etcMapBounds().cols, rows: etcMapBounds().rows }; } delete p.__etcLastOk; } catch (eLast0) {}
+                } catch (eStand) {}
                 try { if (typeof h !== "undefined" && h.instance && h.instance.mox) h.instance.mox(h.instance.lzu, bed.x, bed.y); } catch (eCam) {}
-                try { console.log("ETC LAN enter my room vuh=" + vuh + " ok"); } catch (e0) {}
+                lanFlow.enteredVuh = vuh;
+                try { console.log("ETC LAN enter my room vuh=" + vuh + " standing ok"); } catch (e0) {}
             }
         } catch (e) { try { console.warn("ETC LAN enter room", e); } catch (e2) {} }
     }
@@ -46540,7 +46903,9 @@ window.__ETC_BOOT__ = function () {
                 for (var hi = 0; hi < uruH.length; hi++) {
                     var he = uruH[hi];
                     if (!he || !he.__etcLanHuman) continue;
-                    humans.push({ vuh: he.vuh, alive: !he.csq, hp: Number(he.HP) || 0, name: String(he.name || "") });
+                    var hn = he.__etcLanName || he.name || "";
+                    if (lanFlow.localEnt === he && lanFlow.myHuman) hn = lanFlow.myHuman.name;
+                    humans.push({ idx: hi, vuh: he.vuh, alive: !he.csq, hp: Number(he.HP) || 0, name: String(hn) });
                 }
             } catch (eH) {}
             var ais = [];
@@ -46549,9 +46914,11 @@ window.__ETC_BOOT__ = function () {
                 for (var i = 0; i < uru.length; i++) {
                     var e = uru[i]; if (!e || e.__etcLanHuman) continue;
                     ais.push({
+                        idx: i,
                         uni: (typeof e.uni === "number") ? e.uni : i,
                         name: String(e.name || "AI"), vuh: e.vuh,
                         x: Math.round(e.x), y: Math.round(e.y), bed: !!e.bed,
+                        vis: e.zue ? e.zue.visible !== false : true,
                         hp: Number(e.HP) || 0, alive: !e.csq
                     });
                 }
@@ -46619,7 +46986,7 @@ window.__ETC_BOOT__ = function () {
             if (lanFlow.isClient && world.rooms) {
                 for (var v = 0; v < 12; v++) {
                     var rv = world.rooms[v]; if (!rv) continue;
-                    var mine = (v === lanFlow.myVuh);
+                    var mine = (Number(v) === Number(lanFlow.myVuh));
                     if (rv.door) lanApplyBlock(lanGetDoor(v), rv.door, true, mine);
                     if (rv.bed) lanApplyBlock(lanGetBed(v), rv.bed, false, mine);
                 }
@@ -46628,6 +46995,14 @@ window.__ETC_BOOT__ = function () {
             if (lanFlow.isClient && Array.isArray(world.humans)) {
                 for (var hw = 0; hw < world.humans.length; hw++) {
                     var hh = world.humans[hw]; if (!hh) continue;
+                    // 同步队友昵称（改名后头顶即时更新）
+                    if (hh.name && hh.vuh !== lanFlow.myVuh) {
+                        for (var hr = 0; hr < lanFlow.remotes.length; hr++) if (lanFlow.remotes[hr].human.vuh === hh.vuh && lanFlow.remotes[hr].human.name !== hh.name) {
+                            lanFlow.remotes[hr].human.name = hh.name;
+                            if (lanFlow.remotes[hr].entity) lanFlow.remotes[hr].entity.__etcLanName = hh.name;
+                            lanEnsureLabel(hh.vuh, hh.name);
+                        }
+                    }
                     if (hh.vuh === lanFlow.myVuh && hh.alive === false) {
                         var meP = window.__ETC_YA__.bcc.player;
                         if (meP && !meP.csq) {
@@ -46666,24 +47041,45 @@ window.__ETC_BOOT__ = function () {
                 var rsi = window.__ETC_YA__.bcc, uru = rsi.uru || [];
                 for (var i = 0; i < world.ais.length; i++) {
                     var ai = world.ais[i]; if (!ai) continue;
-                    var idx = (typeof ai.uni === "number") ? ai.uni : i;
+                    var idx = (typeof ai.idx === "number") ? ai.idx : ((typeof ai.uni === "number") ? ai.uni : i);
                     var ent = uru[idx]; if (!ent || ent.__etcLanHuman) continue;
                     ent.__etcLanAI = true;
                     try {
                         if (ent.name !== ai.name) ent.name = ai.name;
                         if (ent.vuh !== ai.vuh) ent.vuh = ai.vuh;
-                        if (ai.bed) {
-                            var bd = lanGetBed(ai.vuh); if (bd && ent.bed !== bd) ent.bed = bd;
-                        }
-                        var an = ai.bed ? lanAnchorForVuh(ai.vuh) : null;
-                        var tx = an ? an.x : ai.x, ty = an ? an.y : ai.y;
-                        ent.x += (tx - ent.x) * 0.35;
-                        ent.y += (ty - ent.y) * 0.35;
+                        var onBedAI = !!(ai.bed && ai.vis === false);
+                        if (onBedAI) { var bd = lanGetBed(ai.vuh); if (bd && ent.bed !== bd) ent.bed = bd; }
+                        else if (ent.bed) { try { ent.bed = null; } catch (eClrA) {} }
+                        var an = onBedAI ? lanAnchorForVuh(ai.vuh) : null;
+                        var tx = an ? an.x : Number(ai.x), ty = an ? an.y : Number(ai.y);
+                        if (!isFinite(tx)) tx = ent.x; if (!isFinite(ty)) ty = ent.y;
+                        ent.x += (tx - ent.x) * 0.45;
+                        ent.y += (ty - ent.y) * 0.45;
                         if (ent.zue) ent.zue.visible = ai.alive !== false && ai.visible !== false;
                     } catch (eA) {}
                 }
             }
         } catch (e) { try { console.warn("ETC LAN applyWorld", e); } catch (e2) {} }
+    }
+    function lanSyncHumanNamesFromRoom(r) {
+        if (!r || !Array.isArray(r.members) || !lanFlow.active) return;
+        for (var i = 0; i < lanFlow.humans.length; i++) {
+            var h = lanFlow.humans[i];
+            for (var j = 0; j < r.members.length; j++) {
+                var m = r.members[j];
+                if (m && m.id === h.id && m.name && m.name !== h.name) {
+                    h.name = String(m.name).substring(0, 10);
+                    if (h.id === lanFlow.myId && lanFlow.myHuman) lanFlow.myHuman.name = h.name;
+                    for (var k = 0; k < lanFlow.remotes.length; k++) {
+                        if (lanFlow.remotes[k].human.id === h.id) {
+                            lanFlow.remotes[k].human.name = h.name;
+                            if (lanFlow.remotes[k].entity) lanFlow.remotes[k].entity.__etcLanName = h.name;
+                        }
+                    }
+                    lanEnsureLabel(h.vuh, h.name);
+                }
+            }
+        }
     }
     function lanHandlePlayerLeft(id) {
         if (!id) return;
@@ -46717,26 +47113,25 @@ window.__ETC_BOOT__ = function () {
         var ent = rec.entity;
         if (!ent.__etcLanHuman) laneEnsureHumanEntity(ent, rec.human, false);
         try {
+            var humanVuh = rec.human.vuh;
             // 房主权威接受真人客户端上报的房间/门/床升级
             if (!lanFlow.isClient) {
-                var vuh = (typeof st.vuh === "number" && st.vuh >= 0) ? st.vuh : rec.human.vuh;
-                if (st.vuh >= 0) {
+                var vuh = (typeof st.vuh === "number" && st.vuh >= 0) ? st.vuh : humanVuh;
+                if (vuh === humanVuh) {
                     var dr = lanGetDoor(vuh), bd = lanGetBed(vuh);
                     if (dr) {
                         // 门 HP 在房主端是权威数据（猎梦者由房主模拟）。客户端上报的 doorHp 只用于
                         // 升级/新建门后的重置，平时绝不能回写，否则会把房主刚打掉的血量“回满”。
                         var doorChanged = false;
-                        if (st.doorLv && st.doorLv !== dr.level) { dr.level = st.doorLv; doorChanged = true; }
-                        if (st.doorHpMax && st.doorHpMax !== dr.mku) { dr.mku = st.doorHpMax; doorChanged = true; }
+                        if (st.doorLv && st.doorLv > (Number(dr.level) || 0)) { dr.level = st.doorLv; doorChanged = true; }
+                        if (st.doorHpMax && st.doorHpMax > (Number(dr.mku) || 0)) { dr.mku = st.doorHpMax; doorChanged = true; }
                         if (st.doorAlive === false) { try { dr.umd = false; dr.bgy = 0; if (dr.cms) dr.cms.visible = false; } catch (eD0) {} }
                         else {
                             var doorWasDead = (dr.umd === false);
-                            if (doorWasDead || st.doorAlive === true) {
+                            if (doorWasDead) {
                                 try { dr.umd = true; if (dr.cms) dr.cms.visible = true; } catch (eD1a) {}
                             }
-                            // 只有升级或门从破损被修好重建时，才接受客户端上报的当前门血；
-                            // 平时门血仍由房主（猎梦者模拟）权威扣减，避免被客户端旧值回满。
-                            if ((doorChanged || doorWasDead || st.doorAlive === true) && typeof st.doorHp === "number") {
+                            if ((doorChanged || doorWasDead) && typeof st.doorHp === "number") {
                                 try { dr.bgy = Math.max(1, Math.min(st.doorHp, dr.mku || st.doorHp)); } catch (eD1) {}
                             }
                         }
@@ -46744,23 +47139,56 @@ window.__ETC_BOOT__ = function () {
                         if (typeof st.doorOpen === "boolean" && !!dr.isOpen !== st.doorOpen) { try { dr.isOpen = st.doorOpen; } catch (eD2) {} }
                     }
                     if (bd) {
-                        if (st.bedLv && st.bedLv !== bd.level) bd.level = st.bedLv;
+                        if (st.bedLv && st.bedLv > (Number(bd.level) || 0)) bd.level = st.bedLv;
                         if (st.bedSkin && bd.cms && bd.cms.skin !== st.bedSkin) { try { bd.cms.skin = st.bedSkin; } catch (eS2) {} }
+                    }
+                    // v39.1: 把客户端本机钱包同步到房主侧的镜像钱包，赠礼/余额判断才与客户端同一套数值，不会出现一边有 1000 一边只有 9
+                    if (Date.now() - (lanFlow.giftHoldAt || 0) > 450) {
+                        try {
+                            var wm = fs.instance && fs.instance.wig && fs.instance.wig.lui ? fs.instance.wig.lui(humanVuh) : null;
+                            if (wm) {
+                                if (typeof st.gold1 === "number" && isFinite(st.gold1)) wm.gold1 = Math.max(0, Math.floor(st.gold1));
+                                if (typeof st.gold2 === "number" && isFinite(st.gold2)) wm.gold2 = Math.max(0, Math.floor(st.gold2));
+                            }
+                        } catch (eGoldM) {}
                     }
                 }
             }
-            if (st.alive === false) {
-                try { ent.HP = 0; } catch (eDeadHp) {}
-                try { if (ent.player) ent.player.visible = false; } catch (eDeadVis) {}
+            var alive = st.alive !== false;
+            var onBed = !!st.bed && alive;
+            var bed0 = onBed ? lanGetBed(humanVuh) : null;
+            // v39: 远端真人位置使用其真实上报坐标（离床走动/跑动实时跟随），只有躺床时才锚定床位；不再强行瞬移/钉死
+            var tx, ty;
+            if (onBed && bed0) { tx = bed0.x; ty = bed0.y + 8; }
+            else {
+                tx = Number(st.x); ty = Number(st.y);
+                if (!isFinite(tx) || !isFinite(ty)) { tx = ent.x; ty = ent.y; }
             }
-            if (typeof st.vuh === "number" && st.vuh >= 0 && ent.vuh !== st.vuh) ent.vuh = st.vuh;
-            var humanVuh = (typeof st.vuh === "number" && st.vuh >= 0) ? st.vuh : rec.human.vuh;
-            var an = lanAnchorForVuh(humanVuh);
-            var tx = an ? an.x : (Number(st.x) || ent.x), ty = an ? an.y : (Number(st.y) || ent.y);
-            ent.x += (tx - ent.x) * 0.45;
-            ent.y += (ty - ent.y) * 0.45;
-            if (ent.zue) ent.zue.visible = st.alive !== false;
-            if (st.name && ent.name !== st.name) ent.name = String(st.name).slice(0, 16);
+            if (onBed && bed0) {
+                if (ent.bed !== bed0) ent.bed = bed0;
+                if (ent.player) { try { ent.player.visible = false; } catch (eH0) {} }
+            } else {
+                if (ent.bed) { try { ent.bed = null; } catch (eClr) {} }
+                if (ent.player) { try { ent.player.visible = alive; } catch (eH1) {} }
+            }
+            if (onBed) {
+                // 躺床直接对齐床位，避免从地图另一侧漂移
+                ent.x = tx; ent.y = ty;
+            } else {
+                var dx = tx - ent.x, dy = ty - ent.y;
+                var dd = Math.abs(dx) + Math.abs(dy);
+                if (dd > 720) { ent.x = tx; ent.y = ty; }
+                else { ent.x += dx * 0.62; ent.y += dy * 0.62; }
+            }
+            if (typeof st.dir === "number" && isFinite(st.dir)) { try { ent.direction = st.dir; } catch (eDir) {} }
+            try { ent.vuh = humanVuh; } catch (eV) {}
+            if (ent.zue) ent.zue.visible = alive;
+            if (st.alive === false) { try { ent.HP = 0; } catch (eDeadHp) {} }
+            if (st.name && rec.human.name !== st.name) {
+                rec.human.name = String(st.name).slice(0, 10);
+                ent.__etcLanName = rec.human.name;
+                lanEnsureLabel(humanVuh, rec.human.name);
+            }
             rec.applied = true;
         } catch (e) {}
     }
@@ -46811,16 +47239,30 @@ window.__ETC_BOOT__ = function () {
                     fl.worldSendCount = (fl.worldSendCount || 0) + 1;
                 }
             }
-            // 4) 确保本地人在自己的分配房间
+            // 4) 确保本地人在自己的分配房间；躺床期间把坐标固定在床位，起床后从床边开始移动（避免瞬移回出生点）
             var me = window.__ETC_YA__.bcc.player;
-            if (me && fl.myVuh >= 0 && (me.vuh !== fl.myVuh || !me.bed)) {
-                // 防止本地还没进房（例如首次匹配时倒计时期间）
-                if (fl.tick % 30 === 5) lanEnterMyRoom();
+            var myVuhN = Number(fl.myVuh);
+            if (me && myVuhN >= 0) {
+                if (me.bed && Number(me.vuh) === myVuhN) {
+                    var myBedNow = me.bed || lanGetBed(myVuhN);
+                    if (myBedNow && (Math.abs(me.x - myBedNow.x) > 12 || Math.abs(me.y - (myBedNow.y + 30)) > 12)) {
+                        try { me.x = myBedNow.x; me.y = myBedNow.y + 30; } catch (eAnchor) {}
+                    }
+                } else if (Number(me.vuh) !== myVuhN || Number(fl.enteredVuh) !== myVuhN) {
+                    // 只负责把还没分配房间的本地人送进自己的分配房；起床后站立在房间内不再被自动按回床上
+                    if (fl.enteredVuh !== myVuhN || Number(me.vuh) !== myVuhN) { if (fl.tick % 20 === 5) lanEnterMyRoom(); }
+                }
             }
             // 5) 标签位置
             lanUpdateLabels();
-            // 6) 若 AI 控制器晚于 setup 才初始化，再次过滤
-            if (fl.tick === 20 || fl.tick === 60) lanFilterAiControllerNow();
+            // 6) 客户端持续冻结本地猎梦者/AI，防止出现“房主/客户端两套系统”；每隔 2 秒再兜底一次
+            if (fl.tick === 20 || fl.tick === 60 || fl.tick % 30 === 0) {
+                lanFilterAiControllerNow();
+                if (!fl.isClient) { try { lanHostFixAiBeds(); } catch (eFixAi) {} }
+                if (fl.isClient) {
+                    try { if (g && g.instance && g.instance.svc) g.instance.svc("trollUpData"); } catch (eTk) {}
+                }
+            }
             // 7) 检测对局是否已结束（场景退回主菜单）
             if (fl.tick > 120 && fl.tick % 15 === 0) {
                 if (!lanMatchReadyForFlow()) {
@@ -46831,7 +47273,7 @@ window.__ETC_BOOT__ = function () {
             }
             var _bd0 = lanGetBed(fl.myVuh);
             var _lb0 = {};
-            for (var _lk in lanLabels) { try { _lb0[_lk] = { x: lanLabels[_lk].box.x, y: lanLabels[_lk].box.y, vis: lanLabels[_lk].box.visible }; } catch (eLb) {} }
+            for (var _lk in lanLabels) { try { _lb0[_lk] = { x: Math.round(lanLabels[_lk].box.x), y: Math.round(lanLabels[_lk].box.y), vis: lanLabels[_lk].box.visible, text: lanLabels[_lk].label }; } catch (eLb) {} }
             window.__ETC_LAN_STATE__ = { active: true, myId: fl.myId, myVuh: fl.myVuh, isClient: fl.isClient,
                 humans: fl.humans, applyCount: fl.applyCount, labels: Object.keys(lanLabels), worldSendCount: fl.worldSendCount,
                 anchor: lanAnchorForVuh(fl.myVuh) ? { x: lanAnchorForVuh(fl.myVuh).x, y: lanAnchorForVuh(fl.myVuh).y } : null,
@@ -46859,8 +47301,260 @@ window.__ETC_BOOT__ = function () {
         if (lanFlow.localEnt) { try { delete lanFlow.localEnt.__etcLanHuman; } catch (e3) {} }
         lanFlow.remotes = [];
         lanFlow.localEnt = null;
+        lanFlow.myHuman = null;
+        lanFlow.enteredVuh = -1;
+        try { lanOnCloseSide(); } catch (eSideStop) {}
         window.__ETC_LAN_STATE__ = { active: false };
         if (!keepRoom) lanNetDisconnected = false;
+    }
+
+    // ---------------- v39: 联机对局内实时文字喊话（连麦）与金币赠送（房主权威结算） ----------------
+    function lanOnCloseSide() {
+        lanChatOpen = false; lanSideMode = ""; lanSideStatus = "";
+        if (lanSideLayer) { try { lanSideLayer.visible = false; } catch (e0) {} }
+    }
+    function lanEnsureSideLayer() {
+        if (!overlay) return null;
+        if (!lanSideLayer) {
+            lanSideLayer = new Laya.Sprite();
+            lanSideLayer.name = "etc_lan_side_layer";
+            lanSideLayer.size(stage.width, stage.height);
+            lanSideLayer.mouseEnabled = true;
+            lanSideLayer.visible = false;
+            lanSideLayer.zOrder = 1000004;
+            overlay.addChild(lanSideLayer);
+        }
+        try { lanSideLayer.size(stage.width, stage.height); } catch (e1) {}
+        return lanSideLayer;
+    }
+    function lanOpenChat() {
+        if (!lanMatchActive || !lanIsRealMatch()) { try { showToast("联机对局开始后才能使用连麦"); } catch (e0) {} return; }
+        lanSideMode = "chat"; lanChatOpen = true; lanSideStatus = "";
+        lanEnsureSideLayer();
+        if (lanSideLayer) { lanSideLayer.visible = true; try { lanSideLayer.removeSelf(); overlay.addChild(lanSideLayer); } catch (e1) {} }
+        lanRenderSide();
+    }
+    function lanOpenGift() {
+        if (!lanMatchActive || !lanIsRealMatch()) { try { showToast("联机对局开始后才能赠送金币"); } catch (e2) {} return; }
+        lanSideMode = "gift"; lanChatOpen = false; lanSideStatus = "";
+        var okTo = false;
+        for (var i = 0; i < (lanFlow.humans || []).length; i++) { var h = lanFlow.humans[i]; if (h && h.id !== lanFlow.myId && h.id === lanGiftTo) okTo = true; }
+        if (!okTo) {
+            lanGiftTo = "";
+            for (var j = 0; j < (lanFlow.humans || []).length; j++) { var h2 = lanFlow.humans[j]; if (h2 && h2.id !== lanFlow.myId) { lanGiftTo = h2.id; break; } }
+        }
+        if (!(lanGiftAmount >= 1)) lanGiftAmount = 500;
+        lanEnsureSideLayer();
+        if (lanSideLayer) { lanSideLayer.visible = true; try { lanSideLayer.removeSelf(); overlay.addChild(lanSideLayer); } catch (e3) {} }
+        lanRenderSide();
+    }
+    function lanMyGold(unit) {
+        try {
+            var pe = window.__ETC_YA__ && window.__ETC_YA__.bcc && window.__ETC_YA__.bcc.player;
+            if (!pe || !fs.instance || !fs.instance.wig || !fs.instance.wig.lui) return 0;
+            var w = fs.instance.wig.lui(lanFlow.myVuh >= 0 ? lanFlow.myVuh : (pe.vuh || 0));
+            var fld = unit === "gold2" ? "gold2" : "gold1";
+            return w ? Math.floor(Number(w[fld]) || 0) : 0;
+        } catch (e) { return 0; }
+    }
+    function lanMyGold1() { return lanMyGold("gold1"); }
+    function lanSendChatText(text) {
+        try {
+            if (!lanMatchActive || !lanIsRealMatch()) { showToast("联机对局开始后才能发送喊话"); return; }
+            var tt = String(text == null ? "" : text).replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().substring(0, 80);
+            if (!tt) return;
+            lanSendSignal({ kind: "chat", data: { text: tt } });
+            lanSideStatus = "已发送：" + tt;
+            if (lanSideLayer && lanSideLayer.visible && lanSideMode === "chat") lanRenderSide();
+        } catch (e0) {}
+    }
+    function lanCustomChat() {
+        var opened = false;
+        try { opened = openNativeTextInput("联机喊话（实时文字）", "", "text", "输入要发给队友的文字（最多80字）", function (val) { lanSendChatText(val); }); } catch (e1) { opened = false; }
+        if (!opened) { try { var v = window.prompt("输入要发给队友的文字（最多80字）", ""); if (v !== null) lanSendChatText(v); } catch (e2) { showToast("当前环境无法打开输入框"); } }
+    }
+    function lanHostProcessGift(d) {
+        if (lanFlow.isClient) return;
+        var amt = Math.floor(Number(d && d.amount) || 0);
+        var unit = (d && d.unit === "gold2") ? "gold2" : "gold1";
+        var unitName = unit === "gold2" ? "蜜露" : "金币";
+        var fromId = String((d && d.from) || ""), toId = String((d && d.to) || "");
+        var fromH = null, toH = null;
+        for (var i = 0; i < (lanFlow.humans || []).length; i++) {
+            var h = lanFlow.humans[i];
+            if (h.id === fromId) fromH = h;
+            if (h.id === toId) toH = h;
+        }
+        var ok = false, msg = "";
+        if (!lanMatchActive || !lanFlow.active) msg = "对局尚未开始";
+        else if (!fromH || !toH) msg = "对方不在本局真人玩家列表中";
+        else if (fromH.id === toH.id) msg = "不能赠送给自己";
+        else if (!(amt >= 1 && amt <= 500000)) msg = "赠送数量无效（1~500000）";
+        else if (unit === "gold2" && fromH.id !== lanFlow.myId) msg = "暂只支持房主向队员赠送蜜露";
+        else {
+            var w = null, wt = null;
+            try { w = fs.instance && fs.instance.wig && fs.instance.wig.lui ? fs.instance.wig.lui(fromH.vuh) : null; wt = fs.instance.wig.lui(toH.vuh); } catch (eW0) {}
+            if (!w || !wt) msg = "未找到本局钱包";
+            else {
+                var have = Math.floor(Number(w[unit]) || 0);
+                if (have < amt) msg = unitName + "不足（当前 " + have + "，需要 " + amt + "）";
+                else {
+                    try {
+                        var d1 = unit === "gold1" ? amt : 0, d2 = unit === "gold2" ? amt : 0;
+                        fs.instance.wig.sln(fromH.vuh, -d1, -d2);
+                        fs.instance.wig.sln(toH.vuh, d1, d2);
+                        var w2 = fs.instance.wig.lui(fromH.vuh);
+                        ok = !!w2 && Math.floor(Number(w2[unit]) || 0) <= have - amt + 1;
+                        if (ok) {
+                            lanFlow.giftHoldAt = Date.now();
+                            msg = fromH.name + " 向 " + toH.name + " 赠送 " + amt + " " + unitName;
+                            try { etcRefreshWalletUi(); } catch (eRu) {}
+                        } else msg = "结算失败，请重试";
+                    } catch (eSl) { ok = false; msg = "结算失败：" + (eSl && eSl.message ? eSl.message : eSl); }
+                }
+            }
+        }
+        lanSendSignal({ kind: "giftDone", data: { from: fromId, to: toId, fromName: fromH ? fromH.name : "", toName: toH ? toH.name : "", amount: amt, unit: unit, ok: ok, msg: msg } });
+    }
+    function lanSendGift(toId, amount, unit) {
+        try {
+            if (!lanMatchActive || !lanIsRealMatch()) { showToast("联机对局开始后才能赠送金币/物资"); return; }
+            var amt = Math.floor(Number(amount) || 0);
+            var tid = String(toId || "");
+            var u = (unit === "gold2") ? "gold2" : "gold1";
+            var un = u === "gold2" ? "蜜露" : "金币";
+            if (!tid) { showToast("请选择要赠送的真人队友"); return; }
+            if (!(amt >= 1 && amt <= 500000)) { showToast("请输入 1~500000 之间的数量"); return; }
+            if (lanFlow.isClient) {
+                var mine = lanMyGold(u);
+                if (mine < amt) { showToast(un + "不足（当前 " + mine + "，需要 " + amt + "）"); return; }
+                lanSendSignal({ kind: "giftReq", data: { to: tid, amount: amt, unit: u, fromName: lanFlow.myHuman ? lanFlow.myHuman.name : "" } });
+                lanSideStatus = "已提交赠送请求，等待房主实时结算...";
+            } else {
+                lanSideStatus = "";
+                lanHostProcessGift({ from: lanFlow.myId, to: tid, amount: amt, unit: u });
+            }
+            if (lanSideLayer && lanSideLayer.visible && lanSideMode === "gift") lanRenderSide();
+        } catch (e0) {}
+    }
+    function lanCustomGiftAmount() {
+        var opened = false;
+        try { opened = openNativeTextInput("赠送金币/蜜露数量", String(lanGiftAmount || 500), "number", "输入正整数（1~500000）", function (val) { var n = parseInt(String(val || "0"), 10); if (!(n >= 1)) { showToast("请输入正整数"); return; } lanGiftAmount = Math.min(500000, n); lanRenderSide(); }); } catch (e1) { opened = false; }
+        if (!opened) { try { var v = window.prompt("输入赠送金币/蜜露数量（1~500000）", String(lanGiftAmount || 500)); if (v !== null) { var nn = parseInt(v, 10); if (nn >= 1) { lanGiftAmount = Math.min(500000, nn); lanRenderSide(); } } } catch (e2) { showToast("当前环境无法打开输入框"); } }
+    }
+    function lanRenderSide() {
+        if (!lanSideLayer) return;
+        try { lanSideLayer.removeChildren(0, lanSideLayer.numChildren); } catch (eClr) {}
+        var W = stage.width, H = stage.height;
+        var blk = new Laya.Sprite(); blk.size(W, H); blk.mouseEnabled = true; blk.graphics.drawRect(0, 0, W, H, "#02050c"); blk.alpha = 0.78; lanSideLayer.addChild(blk);
+        var PW = 580, PH = 660;
+        var panel = new Laya.Sprite(); panel.size(PW, PH); panel.mouseEnabled = true;
+        drawBox(panel, PW, PH, 20, "#0b1322", "#ffc857", 2);
+        panel.graphics.drawRect(0, 0, PW, 6, "#1b3658"); panel.graphics.drawRect(0, 6, PW, 2, "#ffc857");
+        lanSideLayer.addChild(panel);
+        var sc = Math.min((W - 12) / PW, (H - 12) / PH, 1);
+        panel.scaleX = panel.scaleY = sc; panel.x = (W - PW * sc) / 2; panel.y = (H - PH * sc) / 2;
+        if (lanSideMode === "chat") {
+            txt(panel, "局域网连麦 · 实时文字喊话", 24, 18, 532, 36, 24, "#f4f8ff", "left", true);
+            txt(panel, "同一 Wi-Fi 实时送达所有真人队友（当前为实时文字/快捷喊话，不是语音通话）", 24, 54, 532, 24, 12.5, "#9fc4f0", "left", false);
+            var mb = new Laya.Sprite(); mb.pos(24, 86); mb.size(532, 336); mb.mouseEnabled = false;
+            drawBox(mb, 532, 336, 12, "#070e1a", "#263b5c", 1.3); panel.addChild(mb);
+            var lines = [];
+            for (var i = Math.max(0, lanChatLog.length - 10); i < lanChatLog.length; i++) {
+                var cm = lanChatLog[i];
+                if (cm) lines.push(String(cm.name || "玩家") + "：" + String(cm.text || ""));
+            }
+            var body = lines.length ? lines.join("\n") : "还没有消息。\n点下方快捷喊话，或点『自定义发言』给队友发实时消息。";
+            var bt = txt(mb, body, 14, 12, 504, 310, 16, lines.length ? "#dbeafe" : "#6f85a6", "left", false);
+            bt.wordWrap = true; bt.leading = 7;
+            var phrases = ["集合!", "快救我!", "谢谢!", "守好门!", "猎梦者来了!", "金币来了!"];
+            for (var p = 0; p < phrases.length; p++) {
+                var col = p % 3, row = Math.floor(p / 3);
+                (function (ph) {
+                    mkGameBtn(panel, 24 + col * 180, 434 + row * 54, 170, 46, ph, "UI/btn_3.png", 15, function () { lanSendChatText(ph); });
+                })(phrases[p]);
+            }
+            mkGameBtn(panel, 24, 552, 256, 54, "自定义发言", "StartGameUI/select_0.png", 17, function () { lanCustomChat(); });
+            mkGameBtn(panel, 300, 552, 256, 54, "关闭", "UI/btn_3.png", 17, function () { lanOnCloseSide(); });
+            var st = txt(panel, lanSideStatus || "房主内核广播 · 延迟取决于局域网（通常 <100ms）", 24, 614, 532, 24, 12.5, lanSideStatus ? "#57d6a2" : "#8fa6c4", "center", false);
+            st.wordWrap = true;
+        } else {
+            var uName = lanGiftUnit === "gold2" ? "蜜露" : "金币";
+            txt(panel, "赠送金币/物资 · 房主实时结算", 24, 18, 532, 36, 24, "#f4f8ff", "left", true);
+            txt(panel, "金币/蜜露由房主权威扣除并实时加到队友钱包，双方界面同步生效", 24, 54, 532, 24, 12.5, "#9fc4f0", "left", false);
+            txt(panel, "我的金币：" + lanMyGold("gold1") + "    蜜露：" + lanMyGold("gold2"), 24, 84, 532, 26, 16, "#ffe08a", "left", true);
+            mkGameBtn(panel, 360, 80, 196, 34, "切换赠送：" + uName, "UI/btn_3.png", 14, function () { lanGiftUnit = lanGiftUnit === "gold2" ? "gold1" : "gold2"; lanRenderSide(); });
+            var others = [];
+            for (var hi = 0; hi < (lanFlow.humans || []).length; hi++) { var hh = lanFlow.humans[hi]; if (hh && hh.id !== lanFlow.myId) others.push(hh); }
+            txt(panel, "选择接收的真人队友：", 24, 122, 532, 22, 14, "#cfe0f7", "left", true);
+            if (!others.length) {
+                txt(panel, "本局暂时没有其他真人队友（至少 2 名真人才能使用送礼）", 24, 152, 532, 26, 15, "#ffb86b", "left", true);
+            }
+            for (var oi = 0; oi < others.length && oi < 5; oi++) {
+                (function (oh) {
+                    var col2 = oi % 2, row2 = Math.floor(oi / 2);
+                    var sel = (lanGiftTo === oh.id);
+                    mkGameBtn(panel, 24 + col2 * 268, 148 + row2 * 54, 256, 46, (sel ? "✓ " : "") + (oh.name || "队友"), sel ? "StartGameUI/select_0.png" : "UI/btn_3.png", 15, function () { lanGiftTo = oh.id; lanRenderSide(); });
+                })(others[oi]);
+            }
+            var gy = 148 + Math.ceil(Math.min(5, others.length) / 2) * 54 + 6;
+            txt(panel, "赠送数量（" + uName + "）：", 24, gy, 532, 22, 14, "#cfe0f7", "left", true);
+            var amounts = [100, 500, 1000, 5000];
+            for (var ai = 0; ai < amounts.length; ai++) {
+                (function (amt) {
+                    var selA = (lanGiftAmount === amt);
+                    mkGameBtn(panel, 24 + ai * 135, gy + 28, 126, 46, String(amt), selA ? "StartGameUI/select_0.png" : "UI/btn_3.png", 16, function () { lanGiftAmount = amt; lanRenderSide(); });
+                })(amounts[ai]);
+            }
+            mkGameBtn(panel, 24, gy + 82, 256, 46, "自定义数额（当前 " + lanGiftAmount + "）", "UI/btn_3.png", 15, function () { lanCustomGiftAmount(); });
+            var toName = "";
+            for (var t = 0; t < others.length; t++) if (others[t].id === lanGiftTo) toName = others[t].name;
+            mkGameBtn(panel, 24, gy + 144, 532, 56, toName ? ("确认赠送 " + lanGiftAmount + " " + uName + " 给 " + toName) : "请先选择真人队友", "StartGameUI/select_0.png", 18, function () {
+                if (!toName) { showToast("请先选择真人队友"); return; }
+                lanSendGift(lanGiftTo, lanGiftAmount, lanGiftUnit);
+            });
+            var gst = txt(panel, lanSideStatus || "提示：赠礼实时到账；房主会校验余额，不会出现负金币；队员可赠送金币/蜜露，房主可赠送两种物资", 24, gy + 210, 532, 40, 12.5, lanSideStatus ? "#57d6a2" : "#8fa6c4", "center", false);
+            gst.wordWrap = true; gst.leading = 3;
+            mkGameBtn(panel, 162, 590, 256, 48, "关闭", "UI/btn_3.png", 17, function () { lanOnCloseSide(); });
+        }
+        try { lanSideLayer.zOrder = 1000004; } catch (eZ) {}
+    }
+
+    function lanEnsureReqBar() {
+        if (lanReqBar || !overlay) return lanReqBar;
+        lanReqBar = new Laya.Sprite();
+        lanReqBar.name = "etc_lan_req_bar";
+        lanReqBar.size(480, 50);
+        lanReqBar.mouseEnabled = true;
+        lanReqBar.visible = false;
+        drawBox(lanReqBar, 480, 50, 12, "#1a2a42", "#ffb86b", 2);
+        var lb = new Laya.Text();
+        lb.name = "etc_lan_req_label"; lb.text = ""; lb.fontSize = 15; lb.bold = true; lb.color = "#ffe8b8";
+        lb.x = 12; lb.y = 0; lb.width = 246; lb.height = 50; lb.valign = "middle"; lb.align = "left"; lb.mouseEnabled = false;
+        lanReqBar.addChild(lb);
+        mkGameBtn(lanReqBar, 262, 6, 98, 38, "同意", "StartGameUI/select_0.png", 15, function () { if (lanReqBar && lanReqBar.__id) lanApproveLeave(lanReqBar.__id, true); });
+        mkGameBtn(lanReqBar, 370, 6, 98, 38, "拒绝", "UI/btn_3.png", 15, function () { if (lanReqBar && lanReqBar.__id) lanApproveLeave(lanReqBar.__id, false); });
+        overlay.addChild(lanReqBar);
+        lanReqBar.__id = "";
+        return lanReqBar;
+    }
+    function lanUpdateReqBar() {
+        try {
+            var list = (lanLastRoom && lanLastRoom.pendingLeaves) || [];
+            var show = !!(lanMatchActive && lanFlow && !lanFlow.isClient && etcInMatch() && list && list.length && !(modal && modal.visible) && !(lanSideLayer && lanSideLayer.visible));
+            if (!show) { if (lanReqBar) lanReqBar.visible = false; return; }
+            lanEnsureReqBar();
+            if (!lanReqBar) return;
+            var req = list[0];
+            lanReqBar.__id = req.id;
+            var lb = lanReqBar.getChildByName("etc_lan_req_label");
+            if (lb) lb.text = "队员「" + (req.name || req.id) + "」申请退出对局";
+            lanReqBar.visible = true;
+            lanReqBar.x = Math.round((stage.width - 480) / 2);
+            lanReqBar.y = 152;
+            try { lanReqBar.removeSelf(); overlay.addChild(lanReqBar); } catch (eTopR) {}
+            lanReqBar.zOrder = 999997;
+        } catch (e0) { if (lanReqBar) lanReqBar.visible = false; }
     }
 
     // 轮询刷新（仅在大厅可见时做 UI 兜底刷新；数据仍然来自 Node 事件流）
@@ -46949,6 +47643,23 @@ window.__ETC_BOOT__ = function () {
                 } catch (e) { return null; }
             }
         };
+        try {
+            var __api = window.__ETC_LAN_TEST__;
+            if (__api) {
+                __api.open = lanOpen; __api.create = lanCreateRoom; __api.join = lanJoinRoom; __api.leave = lanLeave;
+                __api.discover = lanDiscover; __api.refresh = lanRefreshLobby; __api.ready = lanSetReady; __api.start = lanStartMatch;
+                __api.approve = lanApproveLeave; __api.rename = lanApplyNickName; __api.chat = lanSendChatText; __api.gift = lanSendGift;
+                __api.openChat = lanOpenChat; __api.openGift = lanOpenGift; __api.closeSide = lanOnCloseSide;
+                __api.setGift = function (to, amt) { lanGiftTo = String(to || ""); lanGiftAmount = Math.floor(Number(amt) || 0); lanRenderSide(); };
+                __api.wake = function () { try { var pp = window.__ETC_YA__.bcc.player; var yy = etcGetGameMap().nsd.yuf; if (pp && pp.bed && yy && typeof yy.ior === "function") { yy.ior(pp.bed); return true; } } catch (eWk) { return String(eWk); } return false; };
+                __api.move = function (dx, dy) { try { var yy2 = etcGetGameMap().nsd.yuf; if (yy2 && typeof yy2.ono === "function") { yy2.ono(Number(dx) || 0, Number(dy) || 0); return true; } } catch (eMv) { return String(eMv); } return false; };
+                __api.wallet = function (vuh) { try { var ww = fs.instance.wig.lui(vuh === undefined ? lanFlow.myVuh : vuh); return ww ? { g1: ww.gold1, g2: ww.gold2 } : null; } catch (eWl) { return String(eWl); } };
+                __api.labelInfo = function () { var out = []; for (var k in lanLabels) { var rc = lanLabels[k]; try { out.push({ vuh: Number(k), label: rc.label, x: rc.box.x, y: rc.box.y, vis: rc.box.visible }); } catch (eLi) {} } return out; };
+                __api.findYuf = function () { try { var yy3 = etcGetGameMap().nsd.yuf; return yy3 ? { keys: Object.keys(yy3).slice(0, 40), hasIor: typeof yy3.ior, hasOno: typeof yy3.ono, hasJwa: typeof yy3.jwa } : null; } catch (eFy) { return String(eFy); } };
+                __api.room = function () { return lanLastRoom; };
+                __api.state = function () { return { active: lanMatchActive, flowActive: lanFlow.active, myId: lanFlow.myId, myVuh: lanFlow.myVuh, isClient: lanFlow.isClient, humans: (lanFlow.humans || []).map(function (h) { return { id: h.id, name: h.name, vuh: h.vuh }; }), remotes: (lanFlow.remotes || []).map(function (r) { return { id: r.human.id, name: r.human.name, vuh: r.human.vuh, x: r.entity ? Math.round(r.entity.x) : 0, y: r.entity ? Math.round(r.entity.y) : 0, vis: r.entity && r.entity.zue ? r.entity.zue.visible : null, bed: !!(r.entity && r.entity.bed) }; }), leavePending: lanLeavePendingSelf, sideMode: lanSideMode, sideVisible: !!(lanSideLayer && lanSideLayer.visible), chat: lanChatLog.slice(-10) }; };
+            }
+        } catch (eApi) {}
     } catch (eTest) {}
 
     function attachCoopButton(ui) {
@@ -47370,12 +48081,13 @@ window.__ETC_BOOT__ = function () {
     }
 
     var etSystemDone = false;
+    var etBoxBusy = false, etBoxLastAt = 0;
     var ETC_ET_BOX_DEFS = [
-        { key: "dice_1", tab: 0, name: "ET·修勾魔盒", desc: "随机开出本局道具（全物品池 110+）", icon: "build/dice_1.png", price: 6000, kind: "native" },
+        { key: "dice_1", tab: 0, name: "ET·修勾魔盒", desc: "随机开出本局道具（单次开启，不再递归生成盲盒）", icon: "build/dice_1.png", price: 6000, kind: "pool", pool: ["repair_1","spell_1","smoney_1","ice_1","entrapment_1","barb_1","energyhood_1","guillotine_1","longrange_1","particlea_1","solenoid_1","splitter_1","frogAt_1","garlic_1","fishingnet_1","trap_1","icehockey_1","popsicle_1","popsicle_2","popsicle_3","popsicle_4","at_2","at_3","at_4","at_5","at_6","at_8","at_10","doubleAt_2","doubleAt_3","doubleAt_4","doubleAt_5","watchtower_2","watchtower_3","watchtower_4","game_2","game_3","game_4","game_6","game_7","game_8","mine_2","mine_3","mine_4","reparations_1","muscledBadger_1","stone_1","dogtailgrass_1","bigdogtailgrass_1","frogmoney_1","frogbed_1","frogRunAt_1","plumdart_1","devilEye_1","iron_1","dustbin_1","chrysanthemum_1","xiaoliflyknife_1","loanMachine_1"] },
         { key: "diceCP", tab: 1, name: "ET·土狗魔盒", desc: "随机开出高阶经济 / 防御建筑（38 种）", icon: "UI/deviceCP_1.png", price: 6000, kind: "pool", pool: ["game_1","game_3","game_7","game_8","game_9","game_10","mine_1","mine_2","mine_3","mine_4","mine_5","reparations_1","splitbed_1","muscledBadger_1","watchtower_1","watchtower_2","watchtower_3","watchtower_4","watchtower_5","watchtower_6","watchtower_7","watchtower_8","repair_1","frogmoney_1","frogbed_1","smoney_1","ice_1","longrange_1","particlea_1","solenoid_1","spell_1","barb_1","energyhood_1","guillotine_1","splitter_1","garlic_1","fishingnet_1","loanMachine_1"] },
         { key: "purpleBox", tab: 2, name: "ET·紫色魔盒", desc: "随机开出高阶炮台 / 神器建筑（40 种）", icon: "build/dice_3.png", price: 6000, kind: "pool", pool: ["at_4","at_5","at_6","at_7","at_8","at_9","at_10","at_11","at_12","at_13","at_14","at_15","doubleAt_1","doubleAt_2","doubleAt_3","doubleAt_4","doubleAt_5","doubleAt_6","doubleAt_7","doubleAt_8","doubleAt_9","doubleAt_10","doubleAt_11","doubleAt_12","doubleAt_13","gatling_1","quirkyGunAt_1","devilEye_1","princessmirror_1","extinctionfist_1","toycrane_1","mechlhxq_1","watchtower_2","watchtower_4","watchtower_6","watchtower_8","mine_5","game_8","game_10","doubleAt_13"] },
-        { key: "trollBox", tab: 3, name: "ET·猎梦魔盒", desc: "随机开出猎梦神器 / 稀有建筑（32 种）", icon: "build/trollBox_1.png", price: 6000, kind: "pool", pool: ["boxgod_1","pigKillKnife_1","rosemary_1","holySword_1","extinctionfist_1","princessmirror_1","gatling_1","toycrane_1","boulder_1","moneystone_1","millstone_1","wellayi_1","quirkyGunAt_1","mechlhxq_1","devilEye_1","frogRunAt_1","plumdart_1","godRiver_1","doubleAt_10","doubleAt_11","doubleAt_12","doubleAt_13","at_12","at_13","at_14","at_15","watchtower_6","watchtower_7","watchtower_8","mine_5","game_10","icehockey_1"] },
-        { key: "meow_1", tab: 4, name: "ET·喵喵魔盒", desc: "随机开出全建筑奖励（含高阶炮台）", icon: "build/meow_1.png", price: 6000, kind: "native" }
+        { key: "trollBox", tab: 3, name: "ET·猎梦魔盒", desc: "随机开出猎梦神器 / 稀有建筑（31 种，已移除不可用河神）", icon: "build/trollBox_1.png", price: 6000, kind: "pool", pool: ["boxgod_1","pigKillKnife_1","rosemary_1","holySword_1","extinctionfist_1","princessmirror_1","gatling_1","toycrane_1","boulder_1","moneystone_1","millstone_1","wellayi_1","quirkyGunAt_1","mechlhxq_1","devilEye_1","frogRunAt_1","plumdart_1","doubleAt_10","doubleAt_11","doubleAt_12","doubleAt_13","at_12","at_13","at_14","at_15","watchtower_6","watchtower_7","watchtower_8","mine_5","game_10","icehockey_1"] },
+        { key: "meow_1", tab: 4, name: "ET·喵喵魔盒", desc: "随机开出喵喵奖励建筑（单次开启，不再递归生成盲盒）", icon: "build/meow_1.png", price: 6000, kind: "pool", pool: ["millstone_1","moneystone_1","popsicle_1","popsicle_2","popsicle_3","popsicle_4","icehockey_1","game_1","game_2","game_3","game_4","game_5","game_6","game_7","game_8","game_9","game_10","doubleAt_1","watchtower_2","watchtower_4","watchtower_6","watchtower_8","trap_1"] }
     ];
     function etcEtToast(msg) {
         try { h.instance.mox(h.instance.mok, String(msg)); return; } catch (e0) {}
@@ -47425,6 +48137,10 @@ window.__ETC_BOOT__ = function () {
             try {
                 if (h.instance.fbv(h.instance.pmn, zbj.x, zbj.y)) { etcEtToast("这里已经有建筑了，请换个空格"); return; }
             } catch (ePos) { etcEtToast("位置检查失败，请换个格子"); return; }
+            if (etBoxBusy || Date.now() - etBoxLastAt < 650) { etcEtToast("正在开启上一次盲盒，请稍候再点（不会重复扣金币）"); return; }
+            etBoxBusy = true; etBoxLastAt = Date.now();
+            var __etBoxUnlock = function () { etBoxBusy = false; };
+            setTimeout(__etBoxUnlock, 1200);
             var buildKey = def.key, rewardName = def.name;
             if (def.kind === "pool") {
                 if (!def.pool || !def.pool.length) { etcEtToast("奖池为空"); return; }
@@ -47441,22 +48157,25 @@ window.__ETC_BOOT__ = function () {
                 mapApi.jty(zbj.x, zbj.y, buildKey);
             } catch (eJty) {
                 window.__ETC_ET_UNLIMIT__ = false;
+                etBoxBusy = false;
                 console.warn("ETC ET jty", eJty);
                 etcEtToast("放置失败，请换个位置重试");
                 return;
             }
             window.__ETC_ET_UNLIMIT__ = false;
             var afterBuilt = etcCountAllBuilt(bm);
-            if (afterBuilt <= beforeBuilt) { etcEtToast("放置失败：位置不可用或数量已达上限"); return; }
-            wal.gold1 = before - price;
+            if (afterBuilt <= beforeBuilt) { etBoxBusy = false; etcEtToast("放置失败：位置不可用或数量已达上限"); return; }
+            wal.gold1 = Math.max(0, before - price);
             try { wal.gold1_Count = Math.min(Number(wal.gold1_Count) || before, Number(wal.gold1) || 0); } catch (eCnt) {}
             etcRefreshWalletUi();
+            etBoxBusy = false;
             if (def.kind === "pool") etcEtToast(def.name + "开启成功：获得【" + rewardName + "】（消耗6000金币）");
             else etcEtToast(def.name + "已放置并开启（消耗6000金币）");
             try { q.instance.kqe(q.instance.luh.buildDownEffect, zbj.x, zbj.y); } catch (eFx) {}
             try { if (menu && menu.hmc) menu.hmc(); } catch (eHmc) {}
         } catch (e) {
             window.__ETC_ET_UNLIMIT__ = false;
+            etBoxBusy = false;
             try { console.warn("ETC handleEtCardClick", e); } catch (e2) {}
             etcEtToast("操作失败，请重试");
         }
@@ -47472,6 +48191,7 @@ window.__ETC_BOOT__ = function () {
             for (var i = 0; i < ETC_ET_BOX_DEFS.length; i++) {
                 (function (def) {
                     if (def.tab !== menu.eqq) return;
+                    try { var oldC = menu.cjo.getChildByName("etcEtCard_" + def.key); if (oldC && oldC !== card) oldC.removeSelf(); } catch (eOldCard) {}
                     var card = menu.uus();
                     card.name = "etcEtCard_" + def.key;
                     var s = card.getChildByName("buildImg");
@@ -47939,6 +48659,8 @@ window.__ETC_BOOT__ = function () {
         if (coopRoot && coopRoot.visible) { try { coopRoot.removeSelf(); stage.addChild(coopRoot); coopRoot.zOrder = 1000001; } catch (eCoopTop) {} }
         if (lanRoot && lanRoot.visible) { try { lanRoot.removeSelf(); stage.addChild(lanRoot); lanRoot.zOrder = 1000002; } catch (eLanTop) {} }
         try { if (lanRoot && lanRoot.visible) lanPollTick(); } catch (eLanTick) {}
+        try { lanUpdateNickBtn(); } catch (eNickTick) {}
+        try { lanUpdateReqBar(); } catch (eReqTick) {}
         try { if (modal && modal.visible && activeTab === "shop") autoSaveShopTick(); } catch (eAuto) {}
         try { if (diceLayer && diceLayer.visible) { diceLayer.zOrder = 1000000; } } catch (eDl) {}
         try { if (modal && modal.visible) { if (activeTab === "hunter") updateHunterTabState(); else if (activeTab === "player") updatePlayerTabState(); } } catch (eTabT) {}

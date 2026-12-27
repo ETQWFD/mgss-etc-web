@@ -96,6 +96,8 @@ function startLanCore(optsIn) {
     hostName: '',
     error: '',
     members: [],            // [{id,name,host,ready,slot}] (host 端为准)
+    leaveReqs: {},          // 对局中客户端退出申请 id -> {id,name,ts}
+    chatLog: [],            // 最近 30 条对局内聊天
     start: null,            // {seq, startedAt, map, mode, hostId, humans:[{id,name,slot,vuh}]}
     seq: 0,
     snapSeq: 0,
@@ -146,6 +148,7 @@ function startLanCore(optsIn) {
       members: S.members.map(function (m) { return Object.assign({}, m); }),
       maxMembers: MAX_MEMBERS,
       start: S.start,
+      pendingLeaves: S.mode === 'host' ? Object.keys(S.leaveReqs).map(function (k) { return Object.assign({}, S.leaveReqs[k]); }) : [],
       error: S.error,
       localIps: myLocalIp() === '127.0.0.1' ? [] : localIPv4List().filter(function (x) { return x !== '127.0.0.1'; })
     };
@@ -246,6 +249,7 @@ function startLanCore(optsIn) {
           const before = S.members.length;
           S.members = S.members.filter(function (m) { return m.id !== id; });
           delete S.players[id];
+          if (S.leaveReqs[id]) delete S.leaveReqs[id];
           if (S.members.length !== before) {
             // v35: 对局中有人离开也要广播最新成员表，并通知所有人把该席位转为 AI 托管。
             broadcastRoom();
@@ -253,6 +257,8 @@ function startLanCore(optsIn) {
               const ev = { type: 'evt', from: id, kind: 'playerLeft', data: { id: id, name: client.name } };
               pushSse(ev); broadcastTcp(ev);
             }
+          } else if (S.leaveReqs[id] === undefined) {
+            // no-op
           }
           log('client disconnected', id);
         }
@@ -292,9 +298,29 @@ function startLanCore(optsIn) {
             if (m) { m.ready = !!msg.ready; broadcastRoom(); }
           } else if (msg.type === 'signal') {
             handleSignal(client.id, msg.payload || msg);
+          } else if (msg.type === 'leaveReq') {
+            // v39: 对局中队员退出必须经房主同意
+            if (S.phase === 'playing' && client.id !== S.hostId) {
+              S.leaveReqs[client.id] = { id: client.id, name: client.name, ts: nowMs() };
+              sendLine(sock, { type: 'evt', kind: 'leavePending', data: {} });
+              broadcastRoom();
+            } else {
+              try { sock.end(); } catch (e) {}
+              cleanup();
+            }
           } else if (msg.type === 'leave') {
-            try { sock.end(); } catch (e) {}
-            cleanup();
+            if (S.phase === 'playing' && client.id !== S.hostId) {
+              S.leaveReqs[client.id] = { id: client.id, name: client.name, ts: nowMs() };
+              sendLine(sock, { type: 'evt', kind: 'leavePending', data: {} });
+              broadcastRoom();
+            } else {
+              try { sock.end(); } catch (e) {}
+              cleanup();
+            }
+          } else if (msg.type === 'rename') {
+            const nn = String(msg.name || '').replace(/\s+/g, '').slice(0, 10);
+            const mm = S.members.find(function (x) { return x.id === client.id; });
+            if (mm && nn) { mm.name = nn; client.name = nn; broadcastRoom(); }
           } else if (msg.type === 'ping') {
             sendLine(sock, { type: 'pong', t: msg.t });
           }
@@ -337,6 +363,35 @@ function startLanCore(optsIn) {
       }
     } else if (kind === 'evt') {
       const ev = { type: 'evt', from: fromId, kind: payload.name || payload.evt || 'event', data: payload.data || {} };
+      pushSse(ev);
+      broadcastTcp(ev);
+    } else if (kind === 'chat') {
+      // v39: 真实局域网实时文字喊话（走房主内核广播到全部真人）
+      const text = String((payload.data && payload.data.text) || payload.text || '').replace(/[\r\n]+/g, ' ').slice(0, 80);
+      if (text) {
+        let fromName = '';
+        const mm = S.members.find(function (x) { return x.id === fromId; });
+        if (mm) fromName = mm.name;
+        if (!fromName) fromName = (fromId === S.hostId) ? (S.hostName || '房主') : fromId;
+        const ev = { type: 'evt', from: fromId, kind: 'chat', data: { id: fromId, name: fromName, text: text, ts: nowMs() } };
+        S.chatLog.push(ev.data);
+        if (S.chatLog.length > 30) S.chatLog.splice(0, S.chatLog.length - 30);
+        pushSse(ev);
+        broadcastTcp(ev);
+      }
+    } else if (kind === 'giftReq') {
+      const d = payload.data || {};
+      const mm = S.members.find(function (x) { return x.id === fromId; });
+      const ev = { type: 'evt', from: fromId, kind: 'giftReq', data: {
+        from: fromId, fromName: mm ? mm.name : String(d.fromName || ''), to: String(d.to || ''), amount: Math.floor(Number(d.amount) || 0), unit: String(d.unit || 'gold1')
+      } };
+      pushSse(ev);
+      broadcastTcp(ev);
+    } else if (kind === 'giftDone') {
+      const d = payload.data || {};
+      const ev = { type: 'evt', from: fromId, kind: 'giftDone', data: {
+        from: String(d.from || ''), to: String(d.to || ''), amount: Math.floor(Number(d.amount) || 0), fromName: String(d.fromName || ''), toName: String(d.toName || ''), ok: !!d.ok, msg: String(d.msg || ''), unit: String(d.unit || 'gold1')
+      } };
       pushSse(ev);
       broadcastTcp(ev);
     } else if (kind === 'syncNow') {
@@ -388,6 +443,8 @@ function startLanCore(optsIn) {
     S.myName = String(name || makeDefaultName('房主')).slice(0, 16);
     S.hostName = S.myName;
     S.members = [{ id: 'host', name: S.myName, host: true, ready: true, slot: 0 }];
+    S.leaveReqs = {};
+    S.chatLog = [];
     S.start = null;
     S.players = {};
     S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
@@ -430,6 +487,8 @@ function startLanCore(optsIn) {
     };
     S.start = start;
     S.phase = 'playing';
+    S.leaveReqs = {};
+    S.chatLog = [];
     S.players = {};
     S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
     S.snapSeq = 0;
@@ -448,6 +507,8 @@ function startLanCore(optsIn) {
     if (S.mode !== 'host') return { ok: false, error: '只有房主可以返回大厅' };
     if (S.phase !== 'playing') return { ok: true, room: roomSnapshot() };
     S.phase = 'lobby';
+    S.leaveReqs = {};
+    S.chatLog = [];
     S.start = null;
     S.players = {};
     S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
@@ -460,6 +521,12 @@ function startLanCore(optsIn) {
   }
 
   function leaveAll(push) {
+    // v39: 房主解散/退出时先明确通知所有队员，让队员立刻退出对局并回到联机页
+    if (S.mode === 'host' && S.tcpClients && S.tcpClients.size) {
+      const closedEv = { type: 'evt', kind: 'hostClosed', data: {} };
+      for (const c of S.tcpClients.values()) { try { sendLine(c.socket, closedEv); } catch (e) {} }
+      try { pushSse(closedEv); } catch (e2) {}
+    }
     stopHostTick();
     stopHostUdp();
     stopHostTcp();
@@ -469,6 +536,8 @@ function startLanCore(optsIn) {
     S.code = '';
     S.error = '';
     S.members = [];
+    S.leaveReqs = {};
+    S.chatLog = [];
     S.start = null;
     S.players = {};
     S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
@@ -531,12 +600,19 @@ function startLanCore(optsIn) {
             }
           } catch (e) {}
           try { sock.setBroadcast(true); } catch (e) {}
-          for (const t of targets) {
-            try { sock.send(req, opts.discPort, t, function () {}); } catch (e) {}
+          function sendProbe() {
+            for (const t of targets) {
+              try { sock.send(req, opts.discPort, t, function () {}); } catch (e) {}
+            }
           }
+          sendProbe();
+          // v39: 局域网 UDP 可能丢包；连续补发 3 次探测，Android 手机也能更快发现房间
+          setTimeout(sendProbe, 300);
+          setTimeout(sendProbe, 760);
+          setTimeout(sendProbe, 1280);
         });
       } catch (e) { finish(); return; }
-      setTimeout(finish, timeoutMs || 900);
+      setTimeout(finish, timeoutMs || 2400);
     });
   }
 
@@ -562,7 +638,7 @@ function startLanCore(optsIn) {
       connectWith({ host: payload.host, port: Number(payload.port), code: code, hostName: payload.hostName || '' });
       return;
     }
-    discoverRooms(code, 1000).then(function (list) {
+    discoverRooms(code, 2600).then(function (list) {
       if (!list.length) {
         if (code) {
           done({ ok: false, error: '未找到房号 ' + code + ' 的房间：请确认同一 Wi-Fi、房主已创建房间且未开 AP 隔离' });
@@ -598,7 +674,7 @@ function startLanCore(optsIn) {
         S.mode = 'idle'; S.phase = 'idle'; S.clientSocket = null;
         finish({ ok: false, error: '连接房主超时：请检查同一 Wi-Fi 或房主是否已解散房间' });
       }
-    }, 3500);
+    }, 5000);
     sock.on('connect', function () {
       sendLine(sock, { type: 'hello', name: name, v: PROTOCOL_VERSION });
     });
@@ -641,6 +717,18 @@ function startLanCore(optsIn) {
         } else if (msg.type === 'snapshot') {
           pushSse(msg);
         } else if (msg.type === 'evt') {
+          if (msg.kind === 'leaveApproved' || msg.kind === 'hostClosed') {
+            // 房主同意退出 / 房主解散：客户端立即清理本地会话并通知前端退出对局
+            clearTimeout(timer);
+            if (S.clientSocket === sock) S.clientSocket = null;
+            S.mode = 'idle'; S.phase = 'idle'; S.members = []; S.leaveReqs = {}; S.start = null; S.myId = '';
+            S.players = {}; S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
+            pushSse(msg);
+            pushSse({ type: 'roomState', room: roomSnapshot() });
+            settled = true;
+            try { sock.destroy(); } catch (eLv) {}
+            return;
+          }
           pushSse(msg);
         } else if (msg.type === 'error') {
           S.error = msg.error || '房间错误';
@@ -720,9 +808,62 @@ function startLanCore(optsIn) {
       return;
     }
     if (cmd === 'leave') {
-      if (S.mode === 'client' && S.clientSocket) { try { sendLine(S.clientSocket, { type: 'leave' }); S.clientSocket.end(); } catch (e) {} }
+      if (S.mode === 'client') {
+        if (S.phase === 'playing') {
+          // v39: 对局中队员不能直接退出，先向房主发送退出申请
+          const sent = clientSend({ type: 'leaveReq' });
+          return respondJson(res, 200, { ok: true, pending: true, room: roomSnapshot(), sent: sent });
+        }
+        if (S.clientSocket) { try { sendLine(S.clientSocket, { type: 'leave' }); S.clientSocket.end(); } catch (e) {} }
+      }
       leaveAll(true);
       return respondJson(res, 200, { ok: true, room: roomSnapshot() });
+    }
+    if (cmd === 'leaveApprove') {
+      if (S.mode !== 'host') return respondJson(res, 200, { ok: false, error: '只有房主可以审批退出申请' });
+      const tid = String(body.id || '');
+      const req = S.leaveReqs[tid];
+      if (!req) return respondJson(res, 200, { ok: false, error: '该退出申请已失效' });
+      if (!body.approve) {
+        delete S.leaveReqs[tid];
+        const cc = S.tcpClients.get(tid);
+        if (cc) sendLine(cc.socket, { type: 'evt', kind: 'leaveDenied', data: { msg: '房主拒绝了你的退出申请' } });
+        broadcastRoom();
+        return respondJson(res, 200, { ok: true, approved: false, room: roomSnapshot() });
+      }
+      delete S.leaveReqs[tid];
+      const cc = S.tcpClients.get(tid);
+      const wasPlaying = S.phase === 'playing';
+      if (cc) {
+        sendLine(cc.socket, { type: 'evt', kind: 'leaveApproved', data: { msg: '房主已同意你退出对局' } });
+        try { setTimeout(function () { try { cc.socket.end(); } catch (e) {} }, 120); } catch (e2) {}
+      }
+      const beforeN = S.members.length;
+      S.members = S.members.filter(function (m) { return m.id !== tid; });
+      delete S.players[tid];
+      broadcastRoom();
+      if (wasPlaying && S.members.length !== beforeN) {
+        const ev = { type: 'evt', from: tid, kind: 'playerLeft', data: { id: tid, name: req.name || '' } };
+        pushSse(ev); broadcastTcp(ev);
+      }
+      return respondJson(res, 200, { ok: true, approved: true, room: roomSnapshot() });
+    }
+    if (cmd === 'rename') {
+      const nn = String(body.name || '').replace(/\s+/g, '').slice(0, 10);
+      if (!nn) return respondJson(res, 200, { ok: false, error: '昵称不能为空' });
+      if (S.mode === 'host') {
+        S.myName = nn; S.hostName = nn;
+        const hm = S.members.find(function (m) { return m.id === 'host'; });
+        if (hm) hm.name = nn;
+        broadcastRoom();
+        return respondJson(res, 200, { ok: true, room: roomSnapshot() });
+      }
+      if (S.mode === 'client') {
+        S.myName = nn;
+        const sent = clientSend({ type: 'rename', name: nn });
+        return respondJson(res, 200, { ok: !!sent, sent: sent });
+      }
+      return respondJson(res, 200, { ok: false, error: '当前未加入房间' });
     }
     if (cmd === 'ready') {
       if (S.mode === 'host') return respondJson(res, 200, { ok: true, room: roomSnapshot() });
