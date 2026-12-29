@@ -8813,10 +8813,10 @@ var laya = (t => {
             }
             try {
                 var __etcRb = new Laya.Sprite;
-                __etcRb.name = "etc_buff_refresh", __etcRb.size(268, 50), __etcRb.pivot(134, 25), __etcRb.pos(320, 210), __etcRb.mouseEnabled = !0, __etcRb.zOrder = 500;
-                __etcRb.graphics.drawRect(0, 0, 268, 50, "#173b2f"), __etcRb.graphics.drawRect(0, 0, 268, 50, null, "#3fce9a", 2.2);
+                __etcRb.name = "etc_buff_refresh", __etcRb.size(300, 44), __etcRb.pivot(150, 22), __etcRb.pos(320, 593), __etcRb.mouseEnabled = !0, __etcRb.zOrder = 500;
+                __etcRb.graphics.drawRect(0, 0, 300, 44, "#173b2f"), __etcRb.graphics.drawRect(0, 0, 300, 44, null, "#3fce9a", 2.2);
                 var __etcRl = new Laya.Text;
-                __etcRl.width = 264, __etcRl.height = 48, __etcRl.pos(2, 1), __etcRl.align = "center", __etcRl.valign = "middle", __etcRl.fontSize = 20, __etcRl.bold = !0, __etcRl.color = "#d6ffef", __etcRl.text = "刷新（剩余 3 次）";
+                __etcRl.width = 296, __etcRl.height = 42, __etcRl.pos(2, 1), __etcRl.align = "center", __etcRl.valign = "middle", __etcRl.fontSize = 17, __etcRl.bold = !0, __etcRl.color = "#d6ffef", __etcRl.text = "刷新（剩余 3 次）";
                 __etcRb.addChild(__etcRl), __etcRb.on(Laya.Event.CLICK, this, this.__etcRefreshClick), this.menu.addChild(__etcRb), __etcRb.visible = !1;
                 this.__etcRefreshBtn = __etcRb, this.__etcRefreshLabel = __etcRl;
             } catch (__etcRbErr) { console.warn("ETC BuffUI refresh btn", __etcRbErr); }
@@ -9204,7 +9204,7 @@ var laya = (t => {
             this.lmr || this.ujz || (this.lmr = !0, this.tat || O.yne(U.epb), Laya.Tween.clearAll(this.meow), Laya.timer.clearAll(this), Ci.clearAll(this.jon), it.instance.peh(this.vli, .05), Laya.timer.once(100, this, function() {
                 fs.instance.rba.rba.qye = s.mode;
                 let t = null;
-                ((!!window.__ETC_SKILL_PICK_ON__ && s.mode == i.Normal && 0 < K.mur.euj().length) || (fs.instance.wig.ngy && J.instance(J).isOpen && K.mur.isOpen() && K.mur.jtz(J.instance(J).fwx) && 0 < K.mur.euj().length)) ? (t = Q.slu.vse, at.instance.kyt = 2) : at.instance.kyt = 1, 1 < fs.instance.player.ivn && ks.instance.paf(() => {
+                ((!!window.__ETC_SKILL_PICK_ON__ && s.mode == i.Normal && 0 < K.mur.euj().length) || (fs.instance.wig.ngy && J.instance(J).isOpen && K.mur.isOpen() && K.mur.jtz(J.instance(J).fwx) && 0 < K.mur.euj().length)) ? (t = Q.slu.vse, at.instance.kyt = 2) : at.instance.kyt = 1, (1 < fs.instance.player.ivn || (!!window.__ETC_SKILL_PICK_ON__ && s.mode == i.Normal)) && ks.instance.paf(() => {
                     h.instance.fbv(h.instance.kvk, Q.slu.sgv, t)
                 }), h.instance.fbv(h.instance.kvk, Q.slu.ysd) && this.Hide()
             }))
