@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="screen-orientation" content="portrait">
+<meta name="x5-orientation" content="portrait">
+<meta name="browsermode" content="application">
+<meta name="x5-fullscreen" content="true">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#070b12">
@@ -14,8 +18,34 @@ body{position:fixed;inset:0;}
 #gameCanvas{display:block;outline:none;touch-action:none;}
 #bootTip{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font:16px/1.6 "Microsoft YaHei",sans-serif;text-align:center;pointer-events:none;z-index:9999;}
 </style>
+
+<style id="etcWebPortraitCss">
+  #etcPortraitGuard{display:none;position:fixed;inset:0;z-index:2147483647;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:radial-gradient(520px 380px at 50% 32%,#17352e,#070d0d 76%);color:#f2f8f4;font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;box-sizing:border-box;}
+  body.etcLandscape #etcPortraitGuard{display:flex;}
+  body.etcLandscape > *:not(#etcPortraitGuard){visibility:hidden !important;}
+  #etcPortraitGuard .art{position:relative;width:104px;height:104px;display:flex;align-items:center;justify-content:center;}
+  #etcPortraitGuard .art svg{position:absolute;inset:0;width:100%;height:100%;}
+  #etcPortraitGuard .phone{position:relative;width:38px;height:64px;border:2.5px solid #f4c65a;border-radius:11px;box-shadow:0 0 26px rgba(244,198,90,.25);}
+  #etcPortraitGuard .phone::before{content:"";position:absolute;left:50%;top:5px;width:12px;height:2.5px;border-radius:3px;background:rgba(244,198,90,.55);transform:translateX(-50%);}
+  #etcPortraitGuard .phone::after{content:"";position:absolute;left:50%;bottom:5px;width:6px;height:6px;border:2px solid rgba(244,198,90,.75);border-radius:50%;transform:translateX(-50%);}
+  #etcPortraitGuard h2{margin:0;font-size:20px;font-weight:800;letter-spacing:1px;color:#fff4d6;}
+  #etcPortraitGuard p{margin:0;font-size:12.5px;line-height:1.7;color:#9db6ae;max-width:300px;}
+  #etcPortraitGuard button{margin-top:4px;height:40px;padding:0 22px;border-radius:999px;border:1px solid rgba(244,198,90,.55);background:linear-gradient(180deg,#f7cf6b,#e3a939);color:#1c1503;font-size:14px;font-weight:800;letter-spacing:.5px;box-shadow:0 8px 24px rgba(244,198,90,.22);}
+  #etcPortraitGuard small{font-size:10.5px;color:#6f8883;}
+</style>
 </head>
 <body>
+<div id="etcPortraitGuard" role="alertdialog" aria-live="polite">
+  <div class="art">
+    <svg viewBox="0 0 120 120" aria-hidden="true"><path d="M99 60a39 39 0 1 1-12.5-28.6" fill="none" stroke="#f4c65a" stroke-width="3" stroke-linecap="round"/><path d="M91 21l-3 16-16-3" fill="none" stroke="#f4c65a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="phone"></div>
+  </div>
+  <h2>请保持竖屏游玩</h2>
+  <p>游戏是竖屏模式，横屏时不会把画面侧过来。<br>请把手机转回竖屏，或点击下方按钮锁定竖屏。</p>
+  <button id="etcPortraitGuardBtn" type="button">锁定竖屏并继续</button>
+  <small id="etcPortraitGuardNote">如果仍然横屏，请关闭手机系统的“方向锁定/自动旋转”后转回竖屏</small>
+</div>
+
 <div id="bootTip">正在加载 猛鬼宿舍 ETC 修改版（网页完整版）…</div>
 <script src="pc_shim.js"></script>
 <script>
@@ -26,6 +56,58 @@ window.loadLib = function (url) {
 <script src="index.js"></script>
 <script>
 setTimeout(function(){ var t=document.getElementById('bootTip'); if(t && window.Laya && Laya.stage) t.style.display='none'; }, 1500);
+</script>
+
+<script id="etcWebPortraitJs">
+(function(){
+  var docEl = document.documentElement;
+  function coarse(){
+    try {
+      return (window.matchMedia && (window.matchMedia('(pointer: coarse)').matches || (window.matchMedia('(hover: none)').matches && (navigator.maxTouchPoints || 0) > 0)));
+    } catch(e){ return false; }
+  }
+  function isLandscape(){
+    if (!coarse()) return false;
+    var w = window.innerWidth || docEl.clientWidth || 0;
+    var h = window.innerHeight || docEl.clientHeight || 0;
+    return w > h + 30;
+  }
+  function update(){
+    var land = isLandscape();
+    if (document.body) document.body.classList.toggle('etcLandscape', land);
+    docEl.style.overflow = 'hidden';
+    return land;
+  }
+  function lockPortrait(){
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        var p = screen.orientation.lock('portrait');
+        if (p && p.catch) p.catch(function(){});
+        return true;
+      }
+      if (screen.lockOrientation) { screen.lockOrientation('portrait'); return true; }
+      if (screen.webkitLockOrientation) { screen.webkitLockOrientation('portrait'); return true; }
+    } catch(e){}
+    return false;
+  }
+  function bind(){
+    if (document.body) update(); else setTimeout(bind, 30);
+  }
+  bind();
+  window.addEventListener('resize', update);
+  window.addEventListener('orientationchange', function(){ setTimeout(update, 60); setTimeout(update, 280); setTimeout(lockPortrait, 420); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', update);
+  document.addEventListener('fullscreenchange', function(){ setTimeout(update, 60); if (document.fullscreenElement || document.webkitFullscreenElement) setTimeout(lockPortrait, 120); });
+  document.addEventListener('click', function(){ if (isLandscape()) lockPortrait(); }, true);
+  document.addEventListener('touchend', function(){ if (isLandscape()) setTimeout(lockPortrait, 30); }, {passive:true});
+  var btn = document.getElementById('etcPortraitGuardBtn');
+  var note = document.getElementById('etcPortraitGuardNote');
+  if (btn) btn.addEventListener('click', function(){
+    lockPortrait();
+    update();
+    setTimeout(function(){ if (update() && note) note.textContent = '已尝试锁定竖屏；如仍横屏，请关闭系统“方向锁定/自动旋转”后把手机转回竖屏'; }, 380);
+  });
+})();
 </script>
 </body>
 </html>
