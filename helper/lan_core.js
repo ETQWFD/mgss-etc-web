@@ -105,7 +105,8 @@ function startLanCore(optsIn) {
     world: { ghost: null, rooms: {}, ais: [], humans: [] },
     sseClients: new Set(),
     evSeq: 0,
-    evLog: [],              // [{seq, data}] 供 Android 原生桥 HTTP 轮询（不依赖 SSE/代理）
+    evLog: [],              // v40: 只保留最新 1 条 snapshot + 最近少量事件，避免多帧快照占满内存
+    evBytes: 0,
     tcpClients: new Map(),  // id -> { socket, id, name, alive }
     tcpServer: null,
     udpServer: null,
@@ -158,11 +159,34 @@ function startLanCore(optsIn) {
     let js;
     try { js = JSON.stringify(obj); } catch (e) { return; }
     S.evSeq++;
-    S.evLog.push({ seq: S.evSeq, data: js });
-    if (S.evLog.length > 600) S.evLog.splice(0, S.evLog.length - 600);
+    const isSnap = !!(obj && obj.type === 'snapshot');
+    // v40 内存优化：全量 snapshot 每秒 20 帧，旧版把 600 条（含 600 帧大快照）全部缓存，
+    // 低内存手机会直接 OOM 闪退。现在只保留最新 1 帧 snapshot，其余事件最多 160 条 / 1.2MB。
+    if (isSnap) {
+      for (let i = S.evLog.length - 1; i >= 0; i--) {
+        if (S.evLog[i].data.indexOf('{"type":"snapshot"') === 0) S.evLog.splice(i, 1);
+      }
+      S.evLog.push({ seq: S.evSeq, data: js });
+    } else {
+      S.evLog.push({ seq: S.evSeq, data: js });
+      if (S.evLog.length > 160) S.evLog.splice(0, S.evLog.length - 160);
+    }
+    // 统计/限制总字节，防止超长聊天/列表事件堆积
+    let total = 0;
+    for (let i = 0; i < S.evLog.length; i++) total += S.evLog[i].data.length + 24;
+    while (total > 1250000 && S.evLog.length > 1) {
+      const drop = S.evLog.shift();
+      total -= drop.data.length + 24;
+    }
+    S.evBytes = total;
     const payload = 'data: ' + js + '\n\n';
     for (const res of Array.from(S.sseClients)) {
-      try { res.write(payload); } catch (e) { S.sseClients.delete(res); }
+      try {
+        // v40 背压保护：慢客户端（手机 WebView/代理）积压太多时丢弃旧的 snapshot，防止内存涨爆
+        const buffered = res.writableLength || 0;
+        if (buffered > 700000) { if (!isSnap) continue; if (buffered > 1600000) continue; }
+        res.write(payload);
+      } catch (e) { S.sseClients.delete(res); }
     }
   }
 
@@ -541,6 +565,7 @@ function startLanCore(optsIn) {
     S.start = null;
     S.players = {};
     S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
+    S.evLog = []; S.evBytes = 0;
     S.myId = '';
     S.hostId = 'host';
     S.hostInfo = null;
@@ -711,6 +736,7 @@ function startLanCore(optsIn) {
         } else if (msg.type === 'start') {
           S.start = msg.start || S.start;
           S.phase = 'playing';
+          if (msg.room && Array.isArray(msg.room.members)) S.members = msg.room.members;
           S.players = {};
           S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
           pushSse({ type: 'start', start: S.start, room: roomSnapshot() });

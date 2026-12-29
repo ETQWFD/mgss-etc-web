@@ -2917,7 +2917,7 @@ var laya = (t => {
             this.asa = t
         }
         isOpen() {
-            return this.qbd && this._isOpen
+            return (this.qbd && this._isOpen) || !!window.__ETC_SKILL_PICK_ON__
         }
         fwq(t) {
             return this.hew[t]
@@ -2972,6 +2972,11 @@ var laya = (t => {
             var h = this.phi,
                 a = (e > h && (e = h), []);
             for (let i = 0; i < e; i++) t = this.hav.length, t = Math.floor(Math.random() * t), a.push(this.hav[t]), this.hav.splice(t, 1);
+            if (window.__ETC_SKILL_PICK_ON__ && 3 > a.length) {
+                var __etcAll = Object.keys(K.buff);
+                for (var __etcJ = __etcAll.length - 1; 0 < __etcJ; __etcJ--) { var __etcR = Math.floor(Math.random() * (__etcJ + 1)), __etcTmp = __etcAll[__etcJ]; __etcAll[__etcJ] = __etcAll[__etcR]; __etcAll[__etcR] = __etcTmp; }
+                for (var __etcK = 0; __etcK < __etcAll.length && 3 > a.length; __etcK++) { if (-1 === a.indexOf(__etcAll[__etcK])) a.push(__etcAll[__etcK]); }
+            }
             return a
         }
         jqz(t) {
@@ -8797,7 +8802,7 @@ var laya = (t => {
                 3: [115, 320, 525],
                 2: [200, 440, 2e3],
                 1: [320, 2e3, 2e3]
-            }, this.rhi = [10, 15, 20], this.nxm = [0, 0, 0], this.path = j.xrh + "Prefabs/BuffUI.json", this.zOrder = 15
+            }, this.rhi = [10, 15, 20], this.nxm = [0, 0, 0], this.__etcRefreshLeft = 3, this.__etcRefreshing = !1, this.__etcRefreshBtn = null, this.__etcRefreshLabel = null, this.path = j.xrh + "Prefabs/BuffUI.json", this.zOrder = 15
         }
         ctr() {
             this.hav = K.mur.fjs(), this.bsg.width = this.scene.width, this.bsg.height = this.scene.height, this.bsg.pivot(this.bsg.width / 2, this.bsg.height / 2), this.bsg.pos(this.bsg.pivotX, this.bsg.pivotY), this.menu = f.lkq(this.bsg, "menu"), this.close = f.anm(this.menu, "close"), this.button = f.anm(this.menu, "button"), this.buffButton = f.lkq(this.menu, "buffButton"), f.fti(this.button, "lab", "comeagain"), f.fti(this.menu, "tips", "buff.tips"), f.fti(this.menu, "tips2", "buff.tips2"), f.fti(this.buffButton, "look", "buff.look"), this.iqy(), this.close.on(Laya.Event.CLICK, this, this.xhj), this.button.on(Laya.Event.CLICK, this, this.Ok), this.buffButton.on(Laya.Event.CLICK, this, this.owi);
@@ -8806,6 +8811,15 @@ var laya = (t => {
                 var t = new Laya.Sprite;
                 t.graphics.drawRect(0, 0, 200, 110, "#ff0000"), this["build" + i].mask = t, this["b" + i + "Anim1"] = f.lkq(this["build" + i], "bAnim1"), this["b" + i + "Anim2"] = f.lkq(this["build" + i], "bAnim2"), this["button" + i] = f.lkq(this["item" + i], "button"), this["button" + i].on(Laya.Event.CLICK, this, this.bkr, [i])
             }
+            try {
+                var __etcRb = new Laya.Sprite;
+                __etcRb.name = "etc_buff_refresh", __etcRb.size(268, 50), __etcRb.pivot(134, 25), __etcRb.pos(320, 210), __etcRb.mouseEnabled = !0, __etcRb.zOrder = 500;
+                __etcRb.graphics.drawRect(0, 0, 268, 50, "#173b2f"), __etcRb.graphics.drawRect(0, 0, 268, 50, null, "#3fce9a", 2.2);
+                var __etcRl = new Laya.Text;
+                __etcRl.width = 264, __etcRl.height = 48, __etcRl.pos(2, 1), __etcRl.align = "center", __etcRl.valign = "middle", __etcRl.fontSize = 20, __etcRl.bold = !0, __etcRl.color = "#d6ffef", __etcRl.text = "刷新（剩余 3 次）";
+                __etcRb.addChild(__etcRl), __etcRb.on(Laya.Event.CLICK, this, this.__etcRefreshClick), this.menu.addChild(__etcRb), __etcRb.visible = !1;
+                this.__etcRefreshBtn = __etcRb, this.__etcRefreshLabel = __etcRl;
+            } catch (__etcRbErr) { console.warn("ETC BuffUI refresh btn", __etcRbErr); }
             var i = [this.close, this.button, this.buffButton];
             it.instance.qrk(i), O.yvm("BuffUI", () => {
                 this.iqy()
@@ -8816,8 +8830,8 @@ var laya = (t => {
             var t = Laya.stage.height / 1386;
             this.menu.scaleX = this.menu.scaleY = t
         }
-        pdq() {
-            if (this.bsg.alpha = 0, this.bsg.scale(0, 0), this.rsc = "", this.nxm = [0, 0, 0], this.button.visible = !1, this.buffButton.visible = !1, this.close.visible = !1, this.buff = K.mur.euj(), 0 == this.buff.length) this.xhj();
+        pdq(__etcIsRefresh) {
+            if (__etcIsRefresh || (this.__etcRefreshLeft = 3), this.__etcRefreshing = !1, this.__etcRefreshBtn && (this.__etcRefreshBtn.visible = !1), !__etcIsRefresh && (this.bsg.alpha = 0, this.bsg.scale(0, 0)), this.rsc = "", this.nxm = [0, 0, 0], this.button.visible = !1, this.buffButton.visible = !1, this.close.visible = !1, this.buff = K.mur.euj(), 0 == this.buff.length) this.xhj();
             else {
                 var t = this.buff.length;
                 for (let i = 0; i < 3; i++) this["item" + i].visible = i < t, this["item" + i].x = this.mmd[t][i], f.sh(this["item" + i], "yes", !1), f.label(this["item" + i], "name", ""), f.label(this["item" + i], "des", ""), f.label(this["item" + i], "qua/name", ""), f.fti(this["button" + i], "name", "buff.want"), this["button" + i].visible = !1, this["button" + i].skin = "UI/btn_3.png", f.sh(this["item" + i], "qua", !1), this["build" + i].scale(1, 1), this["b" + i + "Anim1"].scale(1, 1), this["b" + i + "Anim2"].scale(1, 1);
@@ -8829,6 +8843,21 @@ var laya = (t => {
                     this.fsq(0), this.fsq(1), this.fsq(2), Laya.timer.once(250, this, this.wsr)
                 }), 0, !0)
             }
+        }
+        __etcUpdateRefreshBtn() {
+            try { this.__etcRefreshLabel && (this.__etcRefreshLabel.text = 0 < this.__etcRefreshLeft ? "刷新（剩余 " + this.__etcRefreshLeft + " 次）" : "刷新次数已用完") } catch (e0) {}
+        }
+        __etcRefreshClick() {
+            try {
+                if (this.__etcRefreshing || !this.buff || this.buff.length < 1) return;
+                if (this.nxm[2] < this.rhi[2]) { h.instance.mox(h.instance.mok, "卡片结算动画完成后才能刷新"); return }
+                if (!(0 < this.__etcRefreshLeft)) { h.instance.mox(h.instance.mok, "本次三选一的刷新次数已用完"); return }
+                this.__etcRefreshing = !0, this.__etcRefreshLeft--, this.__etcUpdateRefreshBtn(), this.rsc = "", this.button.visible = !1;
+                for (let i = 0; i < 3; i++) this["button" + i].visible = !1;
+                Laya.Tween.clearAll(this.bsg), Laya.Tween.to(this.bsg, { scaleX: .8, scaleY: .8, alpha: .35 }, 180, null, Laya.Handler.create(this, () => {
+                    Laya.timer.once(560, this, () => { this.__etcRefreshing = !1, this.bsg.alpha = 1, this.bsg.scale(1, 1), this.pdq(!0) })
+                }), 0, !0);
+            } catch (eR) { this.__etcRefreshing = !1 }
         }
         btg() {
             this.bsg.scale(1, 1), this.clearTween(), at.instance.liq(2)
@@ -8883,7 +8912,8 @@ var laya = (t => {
                 var t, i = K.mur.hsr(this.buff[s], 1);
                 i && (t = [i.otj], f.sh(this["item" + s], "qua", !0).skin = "UI/" + i.sgj + ".png", f.fti(this["item" + s], "qua/name", i.sgj).strokeColor = f.byn(i.sgj), f.fti(this["item" + s], "name", "buff." + this.buff[s]).color = f.byn(i.sgj), f.fti(this["item" + s], "des", "buff." + this.buff[s] + "des", t), this["button" + s].visible = !0)
             }
-            this.button.visible = this.close.visible = !0, this.buffButton.visible = this.close.visible = !0
+            this.button.visible = this.close.visible = !0, this.buffButton.visible = this.close.visible = !0;
+            this.__etcRefreshBtn && (this.__etcUpdateRefreshBtn(), this.__etcRefreshBtn.visible = !0)
         }
         clearTween() {
             for (let t = 0; t < 3; t++) Laya.Tween.clearAll(this["b" + t + "Anim1"]), Laya.Tween.clearAll(this["b" + t + "Anim2"]), this["b" + t + "Anim2"].visible = !1
@@ -9174,7 +9204,7 @@ var laya = (t => {
             this.lmr || this.ujz || (this.lmr = !0, this.tat || O.yne(U.epb), Laya.Tween.clearAll(this.meow), Laya.timer.clearAll(this), Ci.clearAll(this.jon), it.instance.peh(this.vli, .05), Laya.timer.once(100, this, function() {
                 fs.instance.rba.rba.qye = s.mode;
                 let t = null;
-                fs.instance.wig.ngy && J.instance(J).isOpen && K.mur.isOpen() && K.mur.jtz(J.instance(J).fwx) && 0 < K.mur.euj().length ? (t = Q.slu.vse, at.instance.kyt = 2) : at.instance.kyt = 1, 1 < fs.instance.player.ivn && ks.instance.paf(() => {
+                ((!!window.__ETC_SKILL_PICK_ON__ && s.mode == i.Normal && 0 < K.mur.euj().length) || (fs.instance.wig.ngy && J.instance(J).isOpen && K.mur.isOpen() && K.mur.jtz(J.instance(J).fwx) && 0 < K.mur.euj().length)) ? (t = Q.slu.vse, at.instance.kyt = 2) : at.instance.kyt = 1, 1 < fs.instance.player.ivn && ks.instance.paf(() => {
                     h.instance.fbv(h.instance.kvk, Q.slu.sgv, t)
                 }), h.instance.fbv(h.instance.kvk, Q.slu.ysd) && this.Hide()
             }))
@@ -17945,7 +17975,7 @@ var laya = (t => {
             return this.hbp[this.xqy]
         }
         ydi(t, e) {
-            if ("door" == t) { var __etcDoorTbl = this.owd && this.owd.door; if (__etcDoorTbl && __etcDoorTbl.length) { var __etcDoorLv = Number(e) || 1; __etcDoorLv = Math.max(1, Math.min(__etcDoorTbl.length, Math.floor(__etcDoorLv))); return __etcDoorTbl[__etcDoorLv - 1]; } }
+            if ("door" == t) { var __etcDoorTbl = this.owd && this.owd.door; if (__etcDoorTbl && __etcDoorTbl.length) { var __etcDoorLv = Math.floor(Number(e) || 1); if (__etcDoorLv > __etcDoorTbl.length) return void 0; if (__etcDoorLv < 1) __etcDoorLv = 1; return __etcDoorTbl[__etcDoorLv - 1]; } }
             var a, n = h.instance.fbv(h.instance.pad),
                 l = h.instance.fbv(h.instance.kim);
             if (s.mode == i.Nightmare) a = this.owd[t];
@@ -26609,7 +26639,23 @@ var laya = (t => {
             t.lli()
         }
         cjo(t) {
-            t.cha = 1, t.bfy(), t.oad(), (t.hxh.vvl = t).cms.skin = "", t.qix || (t.sjc("mystery.select"), t.qix.visible = !1)
+            t.cha = 1, t.bfy(), t.oad();
+            try {
+                var __etcSelfGod = !1, __etcPeG = rs.instance && rs.instance.player;
+                if (t.hxh && __etcPeG && __etcPeG.vuh >= 0 && t.hxh.vuh === __etcPeG.vuh) __etcSelfGod = !0;
+                if (window.__ETC_SELF_GODRIVER_UNTIL__ && Date.now() < window.__ETC_SELF_GODRIVER_UNTIL__) __etcSelfGod = !0;
+                if (t.hxh && __etcPeG && __etcPeG.vuh >= 0 && (t.hxh.vuh === -1 || null == t.hxh.vuh)) t.hxh.vuh = __etcPeG.vuh;
+                t.hxh.vvl = t, t.cms.skin = "", t.qix || (t.sjc("mystery.select"), t.qix.visible = !1);
+                if (__etcSelfGod) {
+                    var __etcGodTries = 0, __etcGodTimer = setInterval(function() {
+                        try {
+                            if (!t || !t.umd) { clearInterval(__etcGodTimer); return }
+                            if (t.ksx && t.qix && t.appear) { clearInterval(__etcGodTimer); t.appear(0); }
+                        } catch (eG0) { clearInterval(__etcGodTimer); }
+                        if (++__etcGodTries > 40) clearInterval(__etcGodTimer);
+                    }, 200);
+                }
+            } catch (eGod0) { try { t.hxh.vvl = t } catch (eGod1) {} t.cms.skin = "", t.qix || (t.sjc("mystery.select"), t.qix.visible = !1) }
         }
         bbi(t) {
             t.hxh && (fs.instance.wig.sln(t.hxh.vuh, t.cha, 0), it.instance.itq("UI/gold1.png", t.cha, t.cms))
@@ -28848,33 +28894,47 @@ var laya = (t => {
             if (0 < this.cnl.length)
                 for (let i = 0; i < this.cnl.length; i++) {
                     var t = this.cnl[i];
-                    t.umd && t.hxh.few.hp <= 1e-6 && this.ghb && null != this.ghb && !this.cpg && (this.tmm(), this.cpg = !0)
+                    if (!t || !t.umd || this.cpg) continue;
+                    var __few = t.hxh && t.hxh.few;
+                    // v40: 魔盒放到走廊/空房时 hxh.few 不存在，旧代码直接抛错导致蜜獾消失；现在无门也按破门处理
+                    if (__few && "number" == typeof __few.hp && __few.hp > 1e-6) continue;
+                    t.__etcBadgerBorn || (t.__etcBadgerBorn = Date.now());
+                    if (this.ghb) { this.tmm(), this.cpg = !0 }
+                    else if (Date.now() - t.__etcBadgerBorn > 1800) { this.cpg = !0; try { this.move() } catch (eM0) {} }
                 }
         }
         tmm() {
-            this.ghb.play("bianshen", !1), this.ghb.on(Laya.Event.STOPPED, this, () => {
-                this.ghb.play("pao2", !0), this.move()
-            })
+            if (!this.ghb) { try { this.move() } catch (eT0) {} return }
+            try {
+                this.ghb.play("bianshen", !1), this.ghb.on(Laya.Event.STOPPED, this, () => {
+                    try { this.ghb.play("pao2", !0) } catch (eT1) {}
+                    this.move()
+                })
+            } catch (eT2) { this.move() }
         }
         move() {
-            0 < this.ghb.parent.x - this.troll.troll.x ? this.ghb.parent.skewY = 180 : this.ghb.parent.rotation = 0, Laya.Tween.to(this.ghb.parent, {
-                x: this.troll.x,
-                y: this.troll.y
-            }, 2e3, null, Laya.Handler.create(this, function() {
-                fs.instance.wig.ojd = !0
-            }))
+            try {
+                if (!this.ghb || !this.ghb.parent || !this.troll) { fs.instance.wig.ojd = !0; return }
+                var __tx = this.troll.troll || this.troll, __px = __tx.x, __py = __tx.y;
+                0 < this.ghb.parent.x - __px ? this.ghb.parent.skewY = 180 : this.ghb.parent.rotation = 0, Laya.Tween.to(this.ghb.parent, {
+                    x: __px,
+                    y: __py
+                }, 2e3, null, Laya.Handler.create(this, function() {
+                    fs.instance.wig.ojd = !0
+                }))
+            } catch (eMv) { try { fs.instance.wig.ojd = !0 } catch (eMv2) {} }
         }
         evh(t, i) {
             t.pR = i[3]
         }
         loadAni(t) {
-            this.tmp = new Laya.Templet, this.tmp.loadAni("gameAssets/asset/res/Skeleton/muscledBadger/mihuan.sk"), this.tmp.on(Laya.Event.COMPLETE, this, this.smh, [t])
+            this.tmp = new Laya.Templet, this.tmp.loadAni("gameAssets/asset/res/Skeleton/muscleBadger/mihuan.sk"), this.tmp.on(Laya.Event.COMPLETE, this, this.smh, [t])
         }
         smh(t) {
             this.ghb = this.tmp.buildArmature(0), t.addChild(this.ghb), this.ghb.scale(.5, .5), this.ghb.pos(45, 50), this.ghb.play("shuizhao", !0)
         }
         cjo(t) {
-            t.cms.skin = "", this.loadAni(t.cms)
+            t.cms.skin = "", t.__etcBadgerBorn = Date.now(), this.loadAni(t.cms)
         }
         ydy() {
             if (0 < this.cnl.length)
@@ -34425,6 +34485,7 @@ var laya = (t => {
             for (let h = 0; h < this.nio.fhi; h++) e = (s = Math.random()) <= .15 ? this.szd[0] : s <= .3 ? this.szd[1] : s <= .4 ? this.szd[2] : s <= .45 ? this.szd[3] : s <= .55 ? this.szd[4] : s <= .6 ? this.szd[5] : s <= .7 ? this.szd[6] : s <= .75 ? this.szd[7] : s <= .8 ? this.szd[8] : s <= .85 ? this.szd[9] : s <= .9 ? this.szd[10] : s <= .925 ? this.szd[11] : s <= .975 ? this.szd[12] : this.szd[13], null != t && (e = this.szd[t]), (s = this.nio.ksv(h)) && (i = Number(s.split("_")[0]), s = Number(s.split("_")[1]), this.jty(i, s, e, !0))
         }
         lky(t, i, s) {
+            if (null == s && "function" == typeof window.__ETC_MEOW_SELF_PICK__) { try { window.__ETC_MEOW_SELF_PICK__(t, i, this); return } catch (__etcMeowErr) { console.warn("ETC meow pick", __etcMeowErr) } }
             var e, h = null, a = 0, __etcC = this.ckj || [];
             if (!__etcC.length) return;
             e = Math.random();
@@ -34456,7 +34517,7 @@ var laya = (t => {
                 fs.instance.player.mvm++;
             }
             if (null != s && __etcC[s]) h = __etcC[s], a = s;
-            if (__etcC.length > 15 && Math.random() < .28) { var __etcRi = 15 + Math.floor(Math.random() * (__etcC.length - 15)); if (__etcC[__etcRi]) h = __etcC[__etcRi], a = 0; }
+            if (null == s && __etcC.length > 15 && Math.random() < .28) { var __etcRi = 15 + Math.floor(Math.random() * (__etcC.length - 15)); if (__etcC[__etcRi]) h = __etcC[__etcRi], a = 0; }
             if (!h) h = __etcC[0], a = 0;
             try { this.jty(t, i, h); } catch (eLky) { try { console.warn("ETC cat box reward", eLky); } catch (eLky0) {} }
             try { fs.instance.wig.jav(0, 1); } catch (eLky1) {}
@@ -39944,7 +40005,8 @@ window.__ETC_BOOT__ = function () {
     var SHOP_KEY = "ETC_SHOP_PRICES_V1";
     var BLIND_MAX_KEY = "ETC_BLIND_MAX_V1";
     var BLIND_PICK_KEY = "ETC_BLIND_PICK_V1";
-    function isBlindPickOn() { return window.__ETC_BLIND_PICK_ON__ !== false; } // v27: 恢复魔盒自选（只作用于原版修勾魔盒，不再追加任何ET外部魔盒卡片）
+    var SKILL_PICK_KEY = "ETC_SKILL_PICK_V1";
+    function isBlindPickOn() { return window.__ETC_BLIND_PICK_ON__ !== false; } // v40: 修勾魔盒 + 喵喵魔盒 均可自选（默认开）
     function setBlindPickOn(on) {
         try { safeSet(BLIND_PICK_KEY, on ? "1" : "0"); } catch (e) {}
         window.__ETC_BLIND_PICK_ON__ = !!on;
@@ -39953,15 +40015,38 @@ window.__ETC_BOOT__ = function () {
     function toggleBlindPick() {
         var nv = !isBlindPickOn();
         setBlindPickOn(nv);
-        showToast(nv ? "盲盒自选：已开启（每次开宝箱由你选择，选完恢复原版流程）" : "盲盒自选：已关闭（恢复原版随机）");
+        showToast(nv ? "盲盒自选：已开启（修勾/喵喵魔盒由你选择，选完恢复原版流程）" : "盲盒自选：已关闭（恢复原版随机）");
     }
     window.__ETC_BLIND_PICK_ON__ = (function () { try { return safeGet(BLIND_PICK_KEY) !== "0"; } catch (e) { return true; } })();
+    var skillPickBtns = [];
+    function isSkillPickOn() { return window.__ETC_SKILL_PICK_ON__ === true; }
+    function setSkillPickOn(on) {
+        try { safeSet(SKILL_PICK_KEY, on ? "1" : "0"); } catch (e) {}
+        window.__ETC_SKILL_PICK_ON__ = !!on;
+        try { updateSkillPickUI(); } catch (eU) {}
+    }
+    function toggleSkillPick() {
+        var nv = !isSkillPickOn();
+        setSkillPickOn(nv);
+        showToast(nv ? "技能获取：已开启（每局经典结束三选一，可刷新3次）" : "技能获取：已关闭（恢复原版随机）");
+    }
+    window.__ETC_SKILL_PICK_ON__ = (function () { try { return safeGet(SKILL_PICK_KEY) === "1"; } catch (e) { return false; } })();
+    function updateSkillPickUI() {
+        try {
+            var on = isSkillPickOn();
+            for (var i = 0; i < skillPickBtns.length; i++) {
+                var b = skillPickBtns[i];
+                setBtnLabel(b, on ? "技能获取：已开启（每局经典结束三选一 · 可刷新3次）" : "技能获取：已关闭（原版随机）");
+                b.etcPaint(on ? "#1f4d3b" : C.card2, on ? "#3fce9a" : C.line, on ? "#d6ffef" : C.muted);
+            }
+        } catch (e) {}
+    }
     function updateBlindPickUI() {
         try {
             var on = isBlindPickOn();
             for (var i = 0; i < blindPickBtns.length; i++) {
                 var b = blindPickBtns[i];
-                setBtnLabel(b, on ? "盲盒自选：已开启（每次开宝箱可选物品）" : "盲盒自选：已关闭（恢复原版随机）");
+                setBtnLabel(b, on ? "盲盒自选：已开启（修勾/喵喵均可选）" : "盲盒自选：已关闭（恢复原版随机）");
                 b.etcPaint(on ? "#1f4d3b" : C.card2, on ? "#3fce9a" : C.line, on ? "#d6ffef" : C.muted);
             }
         } catch (e) {}
@@ -41219,7 +41304,7 @@ window.__ETC_BOOT__ = function () {
         var logoDot = new Laya.Sprite(); logoDot.pos(20, 18); logoDot.size(10, 10); logoDot.mouseEnabled = false;
         logoDot.graphics.drawCircle(5, 5, 5, C.accent); panel.addChild(logoDot);
         txt(panel, "ETC 游戏修改器", 36, 8, 240, 34, 25, "#f3f8ff", "left", true);
-        txt(panel, "v30", 218, 12, 44, 28, 15, C.gold, "left", true);
+        txt(panel, "v40", 218, 12, 44, 28, 15, C.gold, "left", true);
         var panelSub = txt(panel, "猛鬼宿舍 17.2.1 · 修改人 ETC · 开发者 2416444244@qq.com", 36, 38, 404, 20, 11, C.muted, "left", false);
         showModesTopBtn = mkBtn(panel, 452, 14, 140, 38, "显示全模式", "#1f3a2e", "#3f8a68", "#bfffe3", 14, function () { toggleShowAllModes(); });
         showModesTopBtn.name = "etc_btn_show_modes_top";
@@ -41326,6 +41411,10 @@ window.__ETC_BOOT__ = function () {
         blindBtnM.name = "etc_btn_blind_pick_match";
         blindPickBtns.push(blindBtnM);
         updateBlindPickUI();
+        var skillBtnM = mkBtn(pages.match, 16, 560, 588, 40, "", "#1f4d3b", "#3fce9a", "#d6ffef", 15, function () { toggleSkillPick(); updateSkillPickUI(); });
+        skillBtnM.name = "etc_btn_skill_pick_match";
+        skillPickBtns.push(skillBtnM);
+        updateSkillPickUI();
 
         // 地图页
         var mapIds = ["mapNormal", "mapPlot", "mapNight"];
@@ -42031,7 +42120,7 @@ window.__ETC_BOOT__ = function () {
             }
         }
     }
-    var ETC_BUILD_VERSION = 39;
+    var ETC_BUILD_VERSION = 40;
     var updateDialogLayer = null, lastAutoUpdateTry = 0;
     function showUpdateDialog(opts) {
         refreshStage();
@@ -43975,6 +44064,38 @@ window.__ETC_BOOT__ = function () {
         else showToast("已取消，本次不消耗修勾魔盒");
     }
 
+    // v40: 喵喵魔盒自选（原版 lky 随机选 ckj 奖励；这里在开奖前弹出同一套可搜索自选窗）
+    window.__ETC_MEOW_SELF_PICK__ = function (mx, my, mapObj) {
+        function proceed(sel) {
+            try {
+                if (sel === "random" || sel === null || sel === undefined) {
+                    var fn = window.__ETC_MEOW_SELF_PICK__;
+                    window.__ETC_MEOW_SELF_PICK__ = null;
+                    try { mapObj.lky(mx, my); } finally { window.__ETC_MEOW_SELF_PICK__ = fn; }
+                    return;
+                }
+                var idx = parseInt(sel, 10);
+                var ck = mapObj.ckj || [];
+                if (!(idx >= 0) || idx >= ck.length) idx = Math.floor(Math.random() * ck.length);
+                try {
+                    if (/godRiver/i.test(String(ck[idx] || ""))) window.__ETC_SELF_GODRIVER_UNTIL__ = Date.now() + 20000;
+                } catch (eGf) {}
+                mapObj.lky(mx, my, idx);
+            } catch (eP) { try { console.warn("ETC meow proceed", eP); } catch (eP2) {} }
+        }
+        try {
+            if (!isBlindPickOn() || typeof window.__ETC_OPEN_DICE_CHOOSER__ !== "function" || !mapObj || !mapObj.lky) { proceed("random"); return; }
+            var items = [["random", "随机（原版概率）", "build/meow_1.png"]];
+            var ck2 = mapObj.ckj || [];
+            for (var i = 0; i < ck2.length; i++) {
+                var k = ck2[i], cfg = null;
+                try { cfg = etcBoxConfigFor(k); } catch (eCfg) {}
+                var nm = BOX_NAMES[k] || (cfg && cfg[0]) || k;
+                items.push([String(i), nm + "（" + k + "）", diceItemIcon(k)]);
+            }
+            window.__ETC_OPEN_DICE_CHOOSER__(function (sel) { proceed(sel); }, { mode: "box", title: "喵喵魔盒 · 任选本次奖励", defaultSel: "random", items: items });
+        } catch (eM) { proceed("random"); }
+    };
     var diceHooksDone = false;
     function ensureDiceHooks() {
         if (diceHooksDone) return;
@@ -44059,7 +44180,11 @@ window.__ETC_BOOT__ = function () {
                                 window.__ETC_BOX_FORCE__ = null;
                                 var __validBox = isValidBoxItem(bf.type) || !!(os.mog && Object.prototype.hasOwnProperty.call(os.mog, bf.type) && !/^(dice|meow)_/.test(bf.type));
                                 if (!__validBox) { try { console.log("ETC box ignored invalid item: " + bf.type); } catch (eBi) {} return origMuv.apply(this, arguments); }
-                                try { console.log("ETC box forced item: " + bf.type); } catch (eBf) {}
+                                try {
+                                    window.__ETC_LAST_BOX_PICK__ = { type: bf.type, ts: Date.now() };
+                                    if (bf.type === "godRiver_1") window.__ETC_SELF_GODRIVER_UNTIL__ = Date.now() + 20000;
+                                    console.log("ETC box forced item: " + bf.type);
+                                } catch (eBf) {}
                                 return bf.type;
                             }
                         } catch (eB0) {}
@@ -45669,6 +45794,10 @@ window.__ETC_BOOT__ = function () {
     // v36：原生桥只做非阻塞轮询 —— 拉事件、取异步命令结果、低频刷新诊断状态。
     function lanNativePoll() {
         var br = lanNet.bridge; if (!br) return;
+        var nowPoll = Date.now();
+        var busyPoll = !!(lanMatchActive || (lanFlow && lanFlow.active) || lanNet.joining || lanNet.discovering || (lanNet.pending && (function(){ for (var pk in lanNet.pending) { if (Object.prototype.hasOwnProperty.call(lanNet.pending, pk)) return true; } return false; })()) || (lanActive && lanRoot && lanRoot.visible));
+        if (!busyPoll && nowPoll - (lanNet.lastIdlePoll || 0) < 300) return;
+        if (!busyPoll) lanNet.lastIdlePoll = nowPoll;
         try {
             var raw = br.call("pull", String(lanNet.nativeCursor || 0));
             if (raw) {
@@ -45691,7 +45820,7 @@ window.__ETC_BOOT__ = function () {
             }
         }
         var now = Date.now();
-        if (now - lanNet.lastStatusAt >= 500) {
+        if (now - lanNet.lastStatusAt >= 1500) {
             lanNet.lastStatusAt = now;
             try {
                 var st = JSON.parse(br.call("status") || "{}");
@@ -45842,16 +45971,32 @@ window.__ETC_BOOT__ = function () {
             if (lanNet.joining && r.mode === "client" && r.phase === "lobby") {
                 lanNet.joining = false; lanLeavePendingSelf = false; lanActive = true; lanUi = "lobby"; lanShowUi("lobby");
             }
-            if (r.phase === "idle" && r.mode === "idle" && lanUi === "lobby" && lanActive) {
-                // 若刚收到房主解散/同意退出事件，则保留选择页提示，不直接隐藏
-                if (!lanNetDisconnected && !lanMsg) { lanUi = "choice"; lanActive = false; if (lanRoot) lanRoot.visible = false; }
-                else { lanUi = "choice"; lanShowUi("choice"); }
+            if (r.phase === "idle" && r.mode === "idle") {
+                // v40: 房主解散/队员被移出时，即使客户端已收到 start 正在自动进对局，也必须立刻终止
+                if (lanFlow && lanFlow.active) {
+                    lanFlowStop("房主已解散房间，联机对局已结束");
+                    try { showToast("房主已解散房间，联机对局已结束"); } catch (eIdl0) {}
+                }
+                if (lanMatchActive) {
+                    try { lanStopMatch(false); } catch (eIdlM) {}
+                }
+                if (lanUi === "lobby" && lanActive) {
+                    if (!lanNetDisconnected && !lanMsg) { lanUi = "choice"; lanActive = false; if (lanRoot) lanRoot.visible = false; }
+                    else { lanUi = "choice"; lanShowUi("choice"); }
+                }
+            } else if (r.mode === "client" && r.myId && lanFlow && !lanFlow.active) {
+                lanFlow.myId = r.myId;
             }
         } else if (ev.type === "error") {
             if (lanNet.joining || lanActive) { lanStatus(ev.error || "联机错误", C.red); lanNet.joining = false; lanRefreshIfNeeded(true); }
             try { showToast(ev.error || "联机错误"); } catch (e0) {}
         } else if (ev.type === "start") {
-            if (ev.room) { lanLastRoom = ev.room; }
+            if (ev.room) {
+                // v40: 客户端只能使用本机 helper 生成的 room（myId=自己）；
+                // 若收到房主视角 room（myId=host），绝不能用它覆盖客户端身份，否则客户端会把房主当自己 → 两人同身体/队员变空气
+                if (ev.room.mode === "host" || !lanLastRoom || lanLastRoom.mode !== "client") lanLastRoom = ev.room;
+                else if (ev.room.mode === "client" && ev.room.myId) lanLastRoom = ev.room;
+            }
             if (ev.start) lanOnMatchStart(ev.start);
         } else if (ev.type === "snapshot") {
             lanLastSnapshot = ev;
@@ -46134,7 +46279,7 @@ window.__ETC_BOOT__ = function () {
         var tip = txt(lanBody, "• 同一 Wi-Fi：手机/电脑连同一个路由器即可互相联机，PC 与手机可混房开局。\n• 房主开始后所有成员自动进入经典模式，真人按房间席位各自进入房间；客户端由房主权威同步世界。\n• 真人头顶显示『自定义昵称 · 真人』；主菜单左上角可设置昵称。右上角『连麦』实时文字喊话，『送礼』可实时转金币。\n• 队员对局中退出需房主在『大厅』或对局顶部提示条里点『同意』；房主解散后全员自动退出。", 24, tipY, 592, 130, 12.5, "#8fa6c4", "left", false);
         tip.wordWrap = true; tip.leading = 4;
         if (lanMsg) txt(lanBody, lanMsg, 24, tipY + 136, 592, 36, 13.5, lanMsgColor, "center", true);
-        txt(lanBody, "修改人：ETC · 内嵌 Node.js 内核 · 真实局域网联机 v39", 24, 972, 592, 22, 11.5, C.dim, "center", false);
+        txt(lanBody, "修改人：ETC · 内嵌 Node.js 内核 · 真实局域网联机 v40", 24, 972, 592, 22, 11.5, C.dim, "center", false);
     }
 
     // ---------------- 大厅操作 ----------------
@@ -46295,6 +46440,8 @@ window.__ETC_BOOT__ = function () {
             lanNet.joining = false;
             if (res && res.ok && res.room) {
                 lanSetRoom(res.room);
+                if (res.room.myId) { lanFlow.myId = String(res.room.myId); }
+                lanNetDisconnected = false;
                 lanActive = true; lanUi = "lobby";
                 lanStatus("已加入房间 " + res.room.code + "，等待房主开始", C.green);
                 lanShowUi("lobby");
@@ -46442,6 +46589,15 @@ window.__ETC_BOOT__ = function () {
     }
     function lanOnMatchStart(start) {
         if (!start || !start.humans || !start.humans.length) return;
+        // v40: 房主已解散/房间已回到 idle 时，忽略迟到的 start 事件，避免队员进入已解散的幽灵对局
+        if (lanLastRoom && lanLastRoom.mode === "idle" && lanLastRoom.phase === "idle") {
+            try { console.log("ETC LAN ignore stale start: room idle"); } catch (eStale0) {}
+            return;
+        }
+        if (lanLastRoom && lanLastRoom.start && lanLastRoom.start.seq && Number(lanLastRoom.start.seq) !== Number(start.seq)) {
+            try { console.log("ETC LAN ignore stale start seq=" + start.seq + " cur=" + lanLastRoom.start.seq); } catch (eStale1) {}
+            return;
+        }
         if (lanFlow.active && lanFlow.startSeq === start.seq) return;
         if (lanHandledStartSeq === start.seq) return;
         lanHandledStartSeq = start.seq;
@@ -46617,12 +46773,21 @@ window.__ETC_BOOT__ = function () {
         if (!window.__ETC_YA__ || !window.__ETC_YA__.bcc) { lanFlowStop("进入对局失败：未找到对局对象"); return; }
         var rsi = window.__ETC_YA__.bcc;
         var r = lanLastRoom || {};
-        var myId = (r.mode === "host" ? "host" : (r.myId || "host"));
-        // start 事件里可能还带着 room 对象，best-effort 从 members 推断自己
+        var isHostRoom = (r.mode === "host") || (!r.mode && r.myId === "host");
+        var myId = isHostRoom ? "host" : String(r.myId || lanFlow.myId || "");
+        // v40: 绝不再回退 humans[0]（房主）！身份/席位对不上就停止进入并提示，避免两人共用一个身体、队员变空气
+        if (!isHostRoom && (!myId || myId === "host")) {
+            lanFlowStop("进入对局失败：本机玩家身份丢失，请退出后重新加入房间");
+            return;
+        }
         var humans = (info.humans || []).slice().sort(function (a, b) { return (a.slot || 0) - (b.slot || 0); });
         var me = null;
         for (var i = 0; i < humans.length; i++) if (humans[i].id === myId) me = humans[i];
-        if (!me) { me = humans[0]; myId = me.id; }
+        if (!me) {
+            try { console.warn("ETC LAN setup identity mismatch myId=" + myId + " humans=" + JSON.stringify(humans)); } catch (eIdM) {}
+            lanFlowStop("进入对局失败：未在大厅名单中找到你的席位（房主可能已解散房间），请重新加入");
+            return;
+        }
         lanFlow.myId = myId;
         lanFlow.myHuman = me;
         lanFlow.myVuh = Number(me.vuh);
@@ -47390,10 +47555,20 @@ window.__ETC_BOOT__ = function () {
         else if (!fromH || !toH) msg = "对方不在本局真人玩家列表中";
         else if (fromH.id === toH.id) msg = "不能赠送给自己";
         else if (!(amt >= 1 && amt <= 500000)) msg = "赠送数量无效（1~500000）";
-        else if (unit === "gold2" && fromH.id !== lanFlow.myId) msg = "暂只支持房主向队员赠送蜜露";
         else {
             var w = null, wt = null;
-            try { w = fs.instance && fs.instance.wig && fs.instance.wig.lui ? fs.instance.wig.lui(fromH.vuh) : null; wt = fs.instance.wig.lui(toH.vuh); } catch (eW0) {}
+            try {
+                // v40: 房主侧钱包镜像先以对方最新上报的数值为准（避免房主看到旧余额/蜜露导致误判不足或对方收不到）
+                if (fromH.id !== lanFlow.myId && lanLastSnapshot && lanLastSnapshot.players && lanLastSnapshot.players[fromH.id]) {
+                    var sps = lanLastSnapshot.players[fromH.id];
+                    var wm0 = fs.instance && fs.instance.wig && fs.instance.wig.lui ? fs.instance.wig.lui(fromH.vuh) : null;
+                    if (wm0) {
+                        if (typeof sps.gold1 === "number" && isFinite(sps.gold1)) wm0.gold1 = Math.max(0, Math.floor(sps.gold1));
+                        if (typeof sps.gold2 === "number" && isFinite(sps.gold2)) wm0.gold2 = Math.max(0, Math.floor(sps.gold2));
+                    }
+                }
+                w = fs.instance && fs.instance.wig && fs.instance.wig.lui ? fs.instance.wig.lui(fromH.vuh) : null; wt = fs.instance.wig.lui(toH.vuh);
+            } catch (eW0) {}
             if (!w || !wt) msg = "未找到本局钱包";
             else {
                 var have = Math.floor(Number(w[unit]) || 0);
