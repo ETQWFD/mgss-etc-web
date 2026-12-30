@@ -41304,7 +41304,7 @@ window.__ETC_BOOT__ = function () {
         var logoDot = new Laya.Sprite(); logoDot.pos(20, 18); logoDot.size(10, 10); logoDot.mouseEnabled = false;
         logoDot.graphics.drawCircle(5, 5, 5, C.accent); panel.addChild(logoDot);
         txt(panel, "ETC 游戏修改器", 36, 8, 240, 34, 25, "#f3f8ff", "left", true);
-        txt(panel, "v40", 218, 12, 44, 28, 15, C.gold, "left", true);
+        txt(panel, "v41", 218, 12, 44, 28, 15, C.gold, "left", true);
         var panelSub = txt(panel, "猛鬼宿舍 17.2.1 · 修改人 ETC · 开发者 2416444244@qq.com", 36, 38, 404, 20, 11, C.muted, "left", false);
         showModesTopBtn = mkBtn(panel, 452, 14, 140, 38, "显示全模式", "#1f3a2e", "#3f8a68", "#bfffe3", 14, function () { toggleShowAllModes(); });
         showModesTopBtn.name = "etc_btn_show_modes_top";
@@ -45453,6 +45453,67 @@ window.__ETC_BOOT__ = function () {
     var lanLeavePendingSelf = false, lanReqBar = null, lanReqBarId = "";
     var lanShadow = null;
     window.__ETC_LAN_FLOW__ = lanFlow;
+    // v41: 取得官方 MatchingUI 控制器，联机模式跳过随机“匹配中”假 AI 匹配，统一由房主同步开局。
+    function lanGetMatchingCtl() {
+        try {
+            if (typeof Oi !== "undefined" && Oi && Oi.instance && Oi.instance.script && Oi.instance.script.oby) return Oi.instance.script.oby;
+        } catch (e0) {}
+        try {
+            if (typeof Oi !== "undefined" && Oi && Oi.instance) {
+                var m = Oi.instance.script && Oi.instance.script.macthingUI;
+                if (m && typeof m.wfp === "function") return m;
+            }
+        } catch (e1) {}
+        return null;
+    }
+    window.__ETC_GET_MATCHING_CTL__ = lanGetMatchingCtl;
+    window.__ETC_GET_BATTLE_CTL__ = function () { return lanGetBattleCtl(); };
+    window.__ETC_LAN_DBG__ = function () { try { var ctx = getMatchCtx(); return { uru: (window.__ETC_YA__ && window.__ETC_YA__.bcc && window.__ETC_YA__.bcc.uru) ? window.__ETC_YA__.bcc.uru.length : -1, inMatch: ctx.inMatch, wid: ctx.wid, bm: !!ctx.bm, fex: !!(ctx.bm && ctx.bm.fex), bedN: (ctx.bm && ctx.bm.fex && ctx.bm.fex.bed && ctx.bm.fex.bed.cnl) ? ctx.bm.fex.bed.cnl.length : -1, rsplayer: !!(typeof rs !== "undefined" && rs && rs.instance && rs.instance.player), bccKeys: (window.__ETC_YA__ && window.__ETC_YA__.bcc) ? Object.keys(window.__ETC_YA__.bcc).slice(0, 30) : [] }; } catch (e) { return { err: String(e) }; } };
+    function lanGetBattleCtl() {
+        try {
+            if (typeof Oi !== "undefined" && Oi && Oi.instance && Oi.instance.script && Oi.instance.script.tup) return Oi.instance.script.tup;
+        } catch (e0) {}
+        return null;
+    }
+    // 联机开局不再运行官方随机“匹配中”AI填充：由这里一次性提供 5 个 AI 旅伴入场资料，
+    // ygd(1..5) 创建 AI 实体和 BattleUI 顶部头像都依赖 wig.jjs[0..4]，缺了会报 undefined.index。
+    var lanAiEntrants = [
+        { name: "西功", index: 0, skin: 0 },
+        { name: "老六", index: 1, skin: 1 },
+        { name: "阿珍", index: 2, skin: 0 },
+        { name: "大壮", index: 3, skin: 2 },
+        { name: "小美", index: 4, skin: 1 }
+    ];
+    function lanPrepareAiEntrants() {
+        try {
+            var w = fs.instance && fs.instance.wig;
+            if (!w) return false;
+            var arr = [];
+            for (var i = 0; i < lanAiEntrants.length; i++) arr.push({ name: lanAiEntrants[i].name, index: lanAiEntrants[i].index, skin: lanAiEntrants[i].skin });
+            w.jjs = arr;
+            try { w.yty = arr[0].name; } catch (e1) {}
+            return true;
+        } catch (e) { return false; }
+    }
+    var lanSyncTipBox = null;
+    function lanShowSyncTip(text, show) {
+        try {
+            if (!show) { if (lanSyncTipBox) { lanSyncTipBox.removeSelf(); lanSyncTipBox = null; } return; }
+            refreshStage();
+            if (!stage) return;
+            if (!lanSyncTipBox) {
+                var box = new Laya.Sprite(); box.name = "etc_lan_sync_tip";
+                box.size(stage.width, stage.height); box.mouseEnabled = true;
+                box.graphics.drawRect(0, 0, stage.width, stage.height, "#02060f");
+                var t = new Laya.Text(); t.name = "txt"; t.color = "#ffe08a"; t.fontSize = 26; t.bold = true;
+                t.align = "center"; t.valign = "middle"; t.width = stage.width; t.height = 120;
+                t.x = 0; t.y = stage.height / 2 - 60; box.addChild(t);
+                stage.addChild(box); try { box.zOrder = 2000000; } catch (e2) {}
+                lanSyncTipBox = box;
+            }
+            var tt = lanSyncTipBox.getChildByName("txt"); if (tt) tt.text = String(text || "局域网同步开局中...");
+        } catch (e) {}
+    }
     function lanShadowStop() { if (lanShadow) { try { lanShadow.stop && lanShadow.stop(); } catch (e) {} lanShadow = null; } }
     function lanPollState() { return lanLastRoom; }
     function lanRealMembers(st) { st = st || lanLastRoom; return (st && st.mode && st.mode !== "idle" && Array.isArray(st.members)) ? st.members.length : 0; }
@@ -45923,7 +45984,8 @@ window.__ETC_BOOT__ = function () {
         }
     }
     function lanSendSignal(payload) {
-        if (!lanMatchActive) return;
+        // v41: 开局同步屏障(flowReady/go)发生在 lanSetupMatch 之前，lanMatchActive 尚未置 true，必须放行流程中的信令
+        if (!lanMatchActive && !(lanFlow && lanFlow.active)) return;
         if (lanNet.mode === "native" && lanNet.bridge) {
             // 非阻塞：Java 桥写入容量 32 的队列后立即返回，由后台线程发送，绝不阻塞游戏 tick。
             try { lanNet.bridge.call("signal", JSON.stringify({ cmd: "signal", payload: payload })); } catch (e) {}
@@ -46006,6 +46068,10 @@ window.__ETC_BOOT__ = function () {
                 var m1 = ev.kind === "hostClosed" ? "房主已解散房间并退出，队伍已自动解散" : "与房主的连接已断开，联机对局已结束";
                 lanNetDisconnected = true;
                 lanExitToChoice(m1, C.red, m1);
+            } else if (ev.kind === "flowReady") {
+                lanOnFlowReady(ev.from, ev.data || {});
+            } else if (ev.kind === "go") {
+                lanOnGoEvent(ev.data || {});
             } else if (ev.kind === "leavePending") {
                 lanLeavePendingSelf = true;
                 try { showToast("已向房主申请退出对局，等待房主同意"); } catch (eLp) {}
@@ -46075,9 +46141,9 @@ window.__ETC_BOOT__ = function () {
     function lanRenderChoice() {
         lanTitleText.text = "局域网联机 · 真实实时同步";
         lanSubText.text = "内嵌 Node.js 内核 · 同一 Wi-Fi · PC/手机互通 · 最多 6 名真人 · 猎梦者固定 AI";
-        var info = "• 真实局域网：房主设备内嵌 Node.js 服务端（TCP 45912），其他设备加入后 20Hz 状态快照实时同步\n" +
+        var info = "• 真实局域网：房主内嵌 Node.js 服务端（TCP 45912 起，占用自动换端口），加入后 20Hz 快照实时同步\n" +
             "• 6 人上限：房主算 1 名真人，其他真人最多 5 名；未满槽位由 AI 补位\n" +
-            "• 开黑流程：成员点准备 → 房主点开始 → 全员自动进入经典模式并分配不同房间\n" +
+            "• 开黑流程：成员点准备 → 房主点开始 → 跳过官方 AI 匹配动画，全员同步进入对局并分配不同房间\n" +
             "• 真人玩家头顶显示『真人』标签，AI 没有标签；门、床、金币、猎梦者实时同步";
         var t = txt(lanBody, info, 24, 4, 592, 150, 14.5, "#cfe0f7", "left", false);
         t.wordWrap = true; t.leading = 5;
@@ -46121,17 +46187,48 @@ window.__ETC_BOOT__ = function () {
         txt(lanBody, "修改人：ETC · 真实局域网联机 · 内嵌 Node.js 内核", 24, 972, 592, 22, 11.5, C.dim, "center", false);
     }
 
+    function lanPromptCodeInput() {
+        var v = null;
+        try { v = window.prompt("请输入/粘贴 5 位数字房号", String(lanCodeInput || "")); } catch (eP) {}
+        if (v !== null && v !== undefined) {
+            lanCodeInput = String(v).replace(/[^0-9]/g, "").slice(0, 5);
+            lanStatus(lanCodeInput.length === 5 ? "房号已输入，点『加入房间』即可真实连接" : "请输入完整的 5 位数字房号", lanCodeInput.length === 5 ? C.green : C.gold);
+        } else {
+            lanStatus("可直接点下方数字键，或用电脑键盘输入 5 位房号", C.gold);
+        }
+        lanRender();
+    }
+    var lanKeyBound = false;
+    function lanBindJoinKeyboard() {
+        if (lanKeyBound) return; lanKeyBound = true;
+        try {
+            window.addEventListener("keydown", function (ev) {
+                try {
+                    if (!lanActive || lanUi !== "join" || !ev) return;
+                    var tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toLowerCase() : "";
+                    if (tag === "input" || tag === "textarea") return;
+                    var k = ev.key;
+                    if (k >= "0" && k <= "9") { if ((lanCodeInput || "").length < 5) lanCodeInput = (lanCodeInput || "") + k; lanStatus("", C.muted); lanRender(); ev.preventDefault(); }
+                    else if (k === "Backspace") { lanCodeInput = String(lanCodeInput || "").slice(0, -1); lanRender(); ev.preventDefault(); }
+                    else if (k === "Enter" && String(lanCodeInput || "").length === 5 && !lanNet.joining) { lanJoinRoom(lanCodeInput); ev.preventDefault(); }
+                    else if (k === "Escape") { lanUi = "choice"; lanRender(); ev.preventDefault(); }
+                } catch (eK) {}
+            }, false);
+        } catch (e) {}
+    }
     function lanRenderJoin() {
+        lanBindJoinKeyboard();
         lanTitleText.text = "加入房间 · 5 位房号";
-        lanSubText.text = "局域网 UDP 自动发现房主 · 不需要输入 IP · 输入房号即可连接";
+        lanSubText.text = "可点数字键 / 电脑键盘 / 点数字格粘贴输入 5 位房号 · 加入时自动重新搜索房主真实地址";
         var code = String(lanCodeInput || "").replace(/[^0-9]/g, "").slice(0, 5);
         lanCodeInput = code;
         for (var d = 0; d < 5; d++) {
             var bx = 52 + d * 110;
-            var box = new Laya.Sprite(); box.pos(bx, 20); box.size(92, 104); box.mouseEnabled = false;
+            var box = new Laya.Sprite(); box.pos(bx, 20); box.size(92, 104); box.mouseEnabled = true;
             drawBox(box, 92, 104, 14, d < code.length ? "#1f4d3b" : "#101c2d", d < code.length ? "#57d6a2" : "#3b5a86", 2.4);
             box.pos(bx, 20); box.size(92, 104);
             txt(box, d < code.length ? code.charAt(d) : "·", 0, 0, 92, 104, 46, d < code.length ? "#eafff5" : "#4f6785", "center", true);
+            box.on(Laya.Event.CLICK, box, function () { lanPromptCodeInput(); });
             lanBody.addChild(box);
         }
         var keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "清空", "0", "退格"];
@@ -46157,18 +46254,20 @@ window.__ETC_BOOT__ = function () {
         });
         var hosts = lanNet.hosts || [];
         if (hosts.length) {
-            txt(lanBody, "附近发现（点一下自动填入并加入）：", 34, btnY + 72, 574, 24, 14, "#ffe08a", "left", true);
+            txt(lanBody, "附近发现（点一下填入房号，并重新现场搜索连接，不使用缓存地址）：", 34, btnY + 72, 574, 24, 13.5, "#ffe08a", "left", true);
             for (var i = 0; i < hosts.length && i < 2; i++) {
                 (function (h) {
-                    mkGameBtn(lanBody, 34, btnY + 100 + i * 58, 574, 50, "房号 " + h.code + " · " + (h.hostName || "房主") + " · " + h.members + "/6 人 → 加入", "UI/btn_3.png", 16, function () {
-                        lanCodeInput = String(h.code || ""); lanRender(); lanJoinRoom(lanCodeInput, h);
+                    mkGameBtn(lanBody, 34, btnY + 100 + i * 58, 574, 50, "房号 " + h.code + " · " + (h.hostName || "房主") + " · " + h.members + "/6 人 → 填入并连接", "UI/btn_3.png", 15, function () {
+                        lanCodeInput = String(h.code || ""); lanStatus("已填入房号 " + lanCodeInput + "，正在重新搜索房主...", C.gold); lanRender();
+                        lanJoinRoom(lanCodeInput);
                     });
                 })(hosts[i]);
             }
         }
         if (lanMsg) {
-            var mt = txt(lanBody, lanMsg, 34, btnY + 64, 574, 42, 14, lanMsgColor, "center", true);
-            mt.wordWrap = true;
+            var msgY = hosts.length ? Math.min(838, btnY + 100 + Math.min(2, hosts.length) * 58 + 8) : (btnY + 74);
+            var mt = txt(lanBody, lanMsg, 26, msgY, 588, 56, 13.5, lanMsgColor, "center", true);
+            mt.wordWrap = true; mt.leading = 4;
         }
         mkGameBtn(lanBody, 34, 918, 274, 50, "返回", "UI/btn_3.png", 17, function () { lanUi = "choice"; lanStatus("", C.muted); lanRender(); });
         mkGameBtn(lanBody, 334, 918, 274, 50, "刷新附近房间", "UI/btn_3.png", 17, function () { lanDiscover(); });
@@ -46192,6 +46291,15 @@ window.__ETC_BOOT__ = function () {
         var isHost = lanIsHost() || (me && me.host);
         var pending = Array.isArray(r.pendingLeaves) ? r.pendingLeaves : [];
         var y0 = 66;
+        try {
+            if (r.mode === "host" || lanIsHost()) {
+                var ips = Array.isArray(r.localIps) ? r.localIps.filter(function (x) { return x && !/^169\.254\./.test(x) && !/^127\./.test(x); }) : [];
+                if (!ips.length && Array.isArray(r.localIps)) ips = r.localIps.slice(0, 2);
+                var netLine = "房主直连地址：" + (ips.length ? (ips.slice(0, 2).join(" / ") + ":" + (r.tcpPort || r.port || 45912)) : ("本机 IP:" + (r.tcpPort || r.port || 45912))) + " · TCP监听正常:" + (r.tcpReady === false ? "否" : "是") + " · 端口占用会自动换端口";
+                txt(lanBody, netLine, 24, 58, 592, 22, 12.5, "#9fc4f0", "left", false);
+                y0 = 84;
+            }
+        } catch (eNetLine) {}
         if (isHost && pending.length) {
             for (var pi = 0; pi < pending.length && pi < 3; pi++) {
                 (function (req, idx) {
@@ -46279,7 +46387,7 @@ window.__ETC_BOOT__ = function () {
         var tip = txt(lanBody, "• 同一 Wi-Fi：手机/电脑连同一个路由器即可互相联机，PC 与手机可混房开局。\n• 房主开始后所有成员自动进入经典模式，真人按房间席位各自进入房间；客户端由房主权威同步世界。\n• 真人头顶显示『自定义昵称 · 真人』；主菜单左上角可设置昵称。右上角『连麦』实时文字喊话，『送礼』可实时转金币。\n• 队员对局中退出需房主在『大厅』或对局顶部提示条里点『同意』；房主解散后全员自动退出。", 24, tipY, 592, 130, 12.5, "#8fa6c4", "left", false);
         tip.wordWrap = true; tip.leading = 4;
         if (lanMsg) txt(lanBody, lanMsg, 24, tipY + 136, 592, 36, 13.5, lanMsgColor, "center", true);
-        txt(lanBody, "修改人：ETC · 内嵌 Node.js 内核 · 真实局域网联机 v40", 24, 972, 592, 22, 11.5, C.dim, "center", false);
+        txt(lanBody, "修改人：ETC · 内嵌 Node.js 内核 · 真实局域网联机 v41", 24, 972, 592, 22, 11.5, C.dim, "center", false);
     }
 
     // ---------------- 大厅操作 ----------------
@@ -46426,9 +46534,8 @@ window.__ETC_BOOT__ = function () {
         lanActive = true;
         lanStatus("正在通过局域网 UDP 搜索房号 " + code + " 并连接房主...", C.gold);
         if (lanUi !== "join") { lanUi = "join"; lanShowUi("join"); } else lanRender();
-        if (!hostInfo && lanNet.hosts && lanNet.hosts.length) {
-            for (var hh0 = 0; hh0 < lanNet.hosts.length; hh0++) if (lanNet.hosts[hh0] && String(lanNet.hosts[hh0].code) === code && lanNet.hosts[hh0].host) { hostInfo = lanNet.hosts[hh0]; break; }
-        }
+        // v41: 手动输入/发现的房号都走现场 UDP 发现 + 多候选地址重试，绝不复用可能过期的发现缓存
+        if (hostInfo && !hostInfo.host) hostInfo = null;
         var joinCmd = { cmd: "join", name: lanNickName("玩家"), code: code };
         if (hostInfo && hostInfo.host) {
             joinCmd.host = String(hostInfo.host).replace(/^::ffff:/, "");
@@ -46521,14 +46628,127 @@ window.__ETC_BOOT__ = function () {
     }
     function lanMatchReadyForFlow() {
         try {
+            // v41: 联机进局后实体 vuh 初始为 -1（还要由 lanEnterMyRoom 放入房间），
+            // 因此不能用 getMatchCtx().inMatch/wid 判断就绪，只看 BattleUI 场景与 12 个房间床位是否已创建。
             if (!window.__ETC_YA__ || !window.__ETC_YA__.bcc) return false;
             var rsi = window.__ETC_YA__.bcc;
             if (!rsi || !rsi.uru || rsi.uru.length < 6) return false;
             var ctx = getMatchCtx();
-            if (!ctx || !ctx.bm || !ctx.bm.fex || !ctx.bm.fex.bed || !ctx.bm.fex.bed.cnl) return false;
-            if (ctx.bm.fex.bed.cnl.length < 12) return false;
+            if (!ctx || !ctx.bm || !ctx.bm.fex) return false;
+            var bd = ctx.bm.fex.bed && ctx.bm.fex.bed.cnl;
+            if (!bd || bd.length < 12) return false;
+            var bu = lanGetBattleCtl();
+            if (!bu) return false;
             return true;
         } catch (e) { return false; }
+    }
+    // v41: 联机状态下直接接管官方 MatchingUI 控制器：停止随机 AI 匹配计时、隐藏假“匹配中”界面，
+    // 等所有真人都到达开局页后由房主发 go 同步调用 wfp() 进入对局，彻底消除各自随机等待造成的时间不同步。
+    function lanSyncFlowToMatching() {
+        var fl = lanFlow;
+        if (!fl.active) return;
+        var m = lanGetMatchingCtl();
+        var visible = false;
+        try { visible = !!(m && m.bsg && m.bsg.visible !== false); } catch (e0) {}
+        if (!visible) return;
+        if (!fl.matchingHidden) {
+            fl.matchingHidden = true;
+            try { Laya.timer.clear(m, m.lqy); } catch (e1) {}
+            try { m.kcl = []; } catch (e2) {}
+            try { if (m.bsg) m.bsg.visible = false; } catch (e3) {}
+            try { if (m.fvp) m.fvp.visible = false; if (m.xev) m.xev.visible = true; } catch (e4) {}
+            lanPrepareAiEntrants();
+            try { console.log("ETC LAN flow matching UI suppressed (skip official AI matchmaking)"); } catch (e5) {}
+        }
+        // 双保险：官方 loop 可能被重新挂上，持续清掉并保持隐藏
+        try { Laya.timer.clear(m, m.lqy); } catch (e6) {}
+        if (!fl.flowReadySent) {
+            fl.flowReadySent = true;
+            fl.readyAt = Date.now();
+            try { console.log("ETC LAN flow ready seq=" + fl.startSeq + " id=" + (fl.myId || "host")); } catch (e7) {}
+            if (fl.isClient || (!lanIsHost() && fl.myId && fl.myId !== "host")) {
+                lanSendSignal({ kind: "evt", name: "flowReady", data: { seq: fl.startSeq } });
+                lanShowSyncTip("已连接房主，等待全员同步开局...", true);
+            } else {
+                fl.hostReady = fl.hostReady || {};
+                fl.hostReady["host"] = true;
+                lanMaybeSendGo();
+            }
+        }
+    }
+    function lanMaybeSendGo(force) {
+        var fl = lanFlow;
+        if (!fl.active || fl.goScheduled || fl.goSent) return;
+        if (!lanFlowIsHost(fl)) return;
+        var humans = fl.humans || [];
+        var ready = fl.hostReady || {};
+        var missing = [];
+        for (var i = 0; i < humans.length; i++) {
+            var h = humans[i];
+            if (!h || h.id === "host") continue;
+            if (!ready[h.id]) missing.push(h.name || h.id);
+        }
+        var old = Date.now() - (fl.startedAt || Date.now());
+        // 超过 9 秒仍未收到某队员 ready（旧版客户端/网络慢）则强制发 go，避免房主永远卡住；
+        // 客户端也有本地超时兜底自行进入。
+        if (missing.length && !force && old < 9000) return;
+        fl.goSent = true;
+        try { console.log("ETC LAN flow host send go seq=" + fl.startSeq + " missing=" + missing.join(",") + " force=" + !!force); } catch (e0) {}
+        lanSendSignal({ kind: "evt", name: "go", data: { seq: fl.startSeq } });
+        lanShowSyncTip("全员已就绪，局域网同步进入对局...", true);
+        fl.goScheduled = true;
+        fl.goAt = Date.now();
+        setTimeout(function () { lanDoGo(fl.startSeq); }, 700);
+    }
+    function lanFlowIsHost(fl) {
+        try {
+            if (lanLastRoom && lanLastRoom.mode === "host") return true;
+            if (lanIsHost()) return true;
+            if (fl && (fl.myId === "host" || fl.isClient === false && !lanLastRoom)) return true;
+        } catch (e) {}
+        return false;
+    }
+    function lanOnFlowReady(fromId, data) {
+        var fl = lanFlow;
+        if (!fl.active) return;
+        if (!fl.hostReady) fl.hostReady = {};
+        fl.hostReady[String(fromId || "")] = true;
+        try { console.log("ETC LAN flow ready from=" + fromId + " seq=" + (data && data.seq)); } catch (e0) {}
+        lanMaybeSendGo(false);
+    }
+    function lanOnGoEvent(data) {
+        var fl = lanFlow;
+        if (!fl.active || fl.goScheduled) return;
+        if (data && data.seq && Number(data.seq) !== Number(fl.startSeq)) return;
+        fl.goScheduled = true;
+        fl.goAt = Date.now();
+        lanShowSyncTip("全员已就绪，局域网同步进入对局...", true);
+        try { console.log("ETC LAN flow client got go seq=" + fl.startSeq); } catch (e1) {}
+        // 客户端比房主晚 50ms 进入，保证房主先建立对局权威帧
+        setTimeout(function () { lanDoGo(fl.startSeq); }, 750);
+    }
+    function lanDoGo(seq) {
+        var fl = lanFlow;
+        if (!fl.active || Number(seq) !== Number(fl.startSeq)) return;
+        if (fl.goDone) return;
+        fl.goDone = true;
+        try { console.log("ETC LAN flow call MatchingUI.wfp seq=" + seq); } catch (e0) {}
+        try { lanPrepareAiEntrants(); } catch (eAi) {}
+        var m = lanGetMatchingCtl();
+        if (!m || typeof m.wfp !== "function") {
+            lanFlowStop("进入对局失败：未找到开局控制器");
+            return;
+        }
+        try { Laya.timer.clear(m, m.lqy); } catch (e1) {}
+        try { m.kcl = []; } catch (e2) {}
+        try {
+            if (m.bsg) m.bsg.visible = false;
+            m.wfp();
+        } catch (eW) {
+            // 官方 wfp 切场景后 StartGameUI 刷新可能抛 index 异常（jjs 已补齐后通常不抛），切场景动作本身已完成
+            try { console.warn("ETC LAN go wfp notice: " + (eW && eW.message ? eW.message : eW)); } catch (eL) {}
+        }
+        // 不清 flow 定时器：场景切换后由 lanAutoFlowTick 检测 BattleUI 就绪并 lanSetupMatch()
     }
     function lanAutoFlowTick() {
         try {
@@ -46543,20 +46763,44 @@ window.__ETC_BOOT__ = function () {
                 if (!fl.setupDone) {
                     fl.setupDone = true;
                     lanClearFlowTimer();
+                    lanShowSyncTip("", false);
                     lanSetupMatch(fl.info);
+                }
+                return;
+            }
+            // 场景已切到 BattleUI（Ya.bcc / BattleUI.gpp 就绪）但初始化尚差最后一帧：先把同步遮罩撤掉
+            try {
+                if (window.__ETC_YA__ && window.__ETC_YA__.bcc && window.__ETC_YA__.bcc.uru && window.__ETC_YA__.bcc.uru.length >= 6) {
+                    var buT0 = lanGetBattleCtl();
+                    if (buT0 && (typeof buT0.gpp === "number" || buT0.timer)) lanShowSyncTip("", false);
+                }
+            } catch (eTip0) {}
+            // 已经进入 MatchingUI 阶段：停掉官方随机匹配，等待 go
+            if (fl.matchingHidden) {
+                var mc = lanGetMatchingCtl();
+                if (mc && mc.bsg) { try { mc.bsg.visible = false; Laya.timer.clear(mc, mc.lqy); } catch (eH) {} }
+                if (fl.flowReadySent && !fl.goScheduled) {
+                    if (lanFlowIsHost(fl)) lanMaybeSendGo(false);
+                    else if (Date.now() - (fl.readyAt || 0) > 9000) {
+                        // 客户端兜底：等不到 go（房主版本旧/网络丢包）自行进入
+                        fl.goScheduled = true;
+                        setTimeout(function () { lanDoGo(fl.startSeq); }, 100);
+                    }
+                }
+                if (fl.goScheduled && Date.now() - (fl.goAt || Date.now()) > 8000 && !fl.setupDone) {
+                    // go 之后长时间没进对局，重新 try wfp 一次
+                    if (Date.now() - (fl.goAt || 0) < 9000) { fl.goDone = false; lanDoGo(fl.startSeq); }
                 }
                 return;
             }
             // 1) 先处理协议/公告弹层
             var ui = window.__ETC_MENU_UI__ || null;
-            // 隐私协议：查找可见的 agreeBtn 或 agree 弹层里的按钮
             var agreeBtn = lanFindNodeVisible("agreeBtn");
             if (!agreeBtn && ui && ui.agreeBtn) {
                 var p = ui.agreeBtn.parent;
                 if (p && p.visible !== false) agreeBtn = ui.agreeBtn;
             }
             if (agreeBtn) { try { console.log('ETC LAN flow click agreeBtn'); } catch(eA) {} lanInvokeClick(agreeBtn); return; }
-            // 公告：知道了 (gsBtn / ui.ctk)
             if (ui && ui.gs && ui.gs.visible !== false) {
                 var know = ui.ctk || ui.gs.getChildByName("gsBtn") || lanFindNodeVisible("gsBtn");
                 if (know) { try { console.log('ETC LAN flow click know'); } catch(eK) {} lanInvokeClick(know); return; }
@@ -46564,13 +46808,12 @@ window.__ETC_BOOT__ = function () {
                 var gsBtn = lanFindNodeVisible("gsBtn");
                 if (gsBtn) { lanInvokeClick(gsBtn); return; }
             }
-            // 2) 主菜单 StartBtn
+            // 2) 主菜单 StartBtn；之后直接接管 MatchingUI，不再点 startGameBtn 让官方随机匹配
             if (!fl.clickedStart) {
                 var sb = lanFindNodeVisible("StartBtn");
                 if (sb) { fl.clickedStart = true; try { console.log('ETC LAN flow click StartBtn'); } catch(eS) {} lanInvokeClick(sb); lanFlowWait(fl, 1200); return; }
-            } else if (!fl.clickedReady) {
-                var rg = lanFindNodeVisible("startGameBtn");
-                if (rg) { fl.clickedReady = true; try { console.log('ETC LAN flow click startGameBtn'); } catch(eR) {} lanInvokeClick(rg); }
+            } else {
+                lanSyncFlowToMatching();
             }
         } catch (e) {
             try { console.warn("ETC LAN auto flow", e); } catch (e2) {}
@@ -46610,15 +46853,31 @@ window.__ETC_BOOT__ = function () {
         lanFlow.setupDone = false;
         lanFlow.clickedStart = false;
         lanFlow.clickedReady = false;
+        lanFlow.matchingHidden = false;
+        lanFlow.flowReadySent = false;
+        lanFlow.hostReady = {};
+        lanFlow.goSent = false;
+        lanFlow.goScheduled = false;
+        lanFlow.goDone = false;
+        lanFlow.readyAt = 0;
+        lanFlow.goAt = 0;
+        lanFlow.isClient = false;
+        lanFlow.myId = "";
+        try {
+            var rr0 = lanLastRoom || {};
+            if (rr0.mode === "client" && rr0.myId) { lanFlow.myId = String(rr0.myId); lanFlow.isClient = true; }
+            else if (rr0.mode === "host") { lanFlow.myId = "host"; lanFlow.isClient = false; }
+        } catch (eIdInit) {}
         lanNetDisconnected = false;
         lanLeavePendingSelf = false;
         lanChatLog = []; lanChatOpen = false;
         try { lanOnCloseSide(); } catch (eSide0) {}
         lanActive = false;
         if (lanRoot) lanRoot.visible = false;
-        try { showToast("联机对局已开始，所有成员自动进入中..."); } catch (e) {}
+        lanShowSyncTip("联机对局已开始，正在同步进入...", true);
+        try { showToast("联机对局已开始，所有成员同步进入中..."); } catch (e) {}
         lanClearFlowTimer();
-        lanFlow.timer = setInterval(lanAutoFlowTick, 250);
+        lanFlow.timer = setInterval(lanAutoFlowTick, 200);
         lanAutoFlowTick();
     }
     function lanGetBedsDoors() {
@@ -46769,6 +47028,30 @@ window.__ETC_BOOT__ = function () {
             ent.zue.visible = true;
         } catch (e) {}
     }
+    var lanWalletGuardBypass = false;
+    function lanWithWalletBypass(fn) { lanWalletGuardBypass = true; try { return fn(); } finally { lanWalletGuardBypass = false; } }
+    function lanInstallHostWalletGuard() {
+        try {
+            var wig = fs.instance && fs.instance.wig;
+            if (!wig || wig.__etcLanSlnGuard || typeof wig.sln !== "function") return;
+            var orig = wig.sln;
+            wig.sln = function (vuh, g, e) {
+                try {
+                    if (!lanWalletGuardBypass && lanMatchActive && lanFlow && !lanFlow.isClient && lanFlow.humans && lanFlow.humans.length) {
+                        for (var i = 0; i < lanFlow.humans.length; i++) {
+                            var h = lanFlow.humans[i];
+                            if (h && h.id !== "host" && Number(h.vuh) === Number(vuh)) {
+                                // 远端真人的金币经济由该队员本机驱动并上报，主机端不再重复产币
+                                return;
+                            }
+                        }
+                    }
+                } catch (eGuard) {}
+                return orig.apply(this, arguments);
+            };
+            wig.__etcLanSlnGuard = true;
+        } catch (e0) {}
+    }
     function lanSetupMatch(info) {
         if (!window.__ETC_YA__ || !window.__ETC_YA__.bcc) { lanFlowStop("进入对局失败：未找到对局对象"); return; }
         var rsi = window.__ETC_YA__.bcc;
@@ -46792,6 +47075,15 @@ window.__ETC_BOOT__ = function () {
         lanFlow.myHuman = me;
         lanFlow.myVuh = Number(me.vuh);
         lanFlow.isClient = (myId !== "host") && !(r.mode === "host");
+        lanFlow.ghostEntered = false;
+        try {
+            if (lanFlow.isClient) {
+                // 客户端倒计时完全由房主 gpp 快照驱动，停掉本机官方 StartTimer 避免两边各自走秒
+                if (typeof H !== "undefined" && H && H.instance && typeof H.instance.emu === "function") H.instance.emu("StartTimer");
+            } else {
+                lanInstallHostWalletGuard();
+            }
+        } catch (eGuard0) {}
         lanFlow.humans = humans;
         lanFlow.enteredVuh = -1;
         try { lanPrepareHumanRooms(humans.map(function (x) { return Number(x.vuh); })); } catch (ePrep) {}
@@ -47011,6 +47303,7 @@ window.__ETC_BOOT__ = function () {
     }
 
     // ---------------- 同步数据采集与广播（客户端 15Hz 上报；房主 20Hz 下行） ----------------
+    window.__ETC_LAN_PSTATE__ = function () { try { return lanCollectPlayerState(); } catch (e) { return { err: String(e) }; } };
     function lanCollectPlayerState() {
         try {
             var rsi = window.__ETC_YA__.bcc, p = rsi.player;
@@ -47088,7 +47381,22 @@ window.__ETC_BOOT__ = function () {
                     });
                 }
             } catch (eA) {}
-            return { ghost: gst, rooms: rooms, ais: ais, humans: humans };
+            // v41: 主机权威全局倒计时（gpp，归零猎梦者入场）与各房间钱包（供其他真人显示/赠礼校验）
+            var gppWorld = null, ghostActive = null, wallets = {};
+            try {
+                var buW = lanGetBattleCtl();
+                if (buW && typeof buW.gpp === "number") gppWorld = buW.gpp;
+                var wigW = fs.instance && fs.instance.wig;
+                if (wigW) {
+                    ghostActive = !!wigW.yhw;
+                    for (var wv = 0; wv < 12; wv++) {
+                        var wwObj = null;
+                        try { wwObj = typeof wigW.lui === "function" ? wigW.lui(wv) : null; } catch (eWl) {}
+                        if (wwObj) wallets[wv] = { g1: Number(wwObj.gold1) || 0, g2: Number(wwObj.gold2) || 0 };
+                    }
+                }
+            } catch (eW) {}
+            return { ghost: gst, rooms: rooms, ais: ais, humans: humans, gpp: gppWorld, ghostActive: ghostActive, wallets: wallets };
         } catch (e) { return null; }
     }
     function lanApplyBlock(block, st, isDoor, isMine) {
@@ -47147,6 +47455,42 @@ window.__ETC_BOOT__ = function () {
     function lanApplyWorld(world, snapshot) {
         if (!world) return;
         try {
+            // v41: 主机权威的全局倒计时/阶段与其它房间钱包镜像（客户端不再各自跑一套时间）
+            if (lanFlow.isClient) {
+                if (typeof world.gpp === "number" && isFinite(world.gpp)) {
+                    var buC = lanGetBattleCtl();
+                    if (buC) {
+                        world.gpp = Math.max(0, Math.floor(world.gpp));
+                        if (Number(buC.gpp) !== world.gpp) { try { buC.gpp = world.gpp; } catch (eG1) {} }
+                        try { if (buC.timer && buC.timer.text !== String(world.gpp) && buC.timer.text !== undefined) buC.timer.text = String(world.gpp); } catch (eG2) {}
+                        if (world.gpp <= 0) {
+                            try { if (buC.fqf) buC.fqf.visible = false; } catch (eG3) {}
+                        }
+                    }
+                }
+                if (world.ghostActive !== undefined) {
+                    try { if (fs.instance && fs.instance.wig) fs.instance.wig.yhw = !!world.ghostActive; } catch (eGa) {}
+                }
+                if (typeof world.gpp === "number" && world.gpp <= 0 && !lanFlow.ghostEntered) {
+                    lanFlow.ghostEntered = true;
+                    try { if (fs.instance && fs.instance.wig) fs.instance.wig.yhw = true; } catch (eGf1) {}
+                    try { var buEnd = lanGetBattleCtl(); if (buEnd && buEnd.timer) buEnd.timer.text = "0"; if (buEnd && buEnd.fqf) buEnd.fqf.visible = false; } catch (eGf2) {}
+                    try { showToast("猎梦者进入了宿舍楼"); } catch (eGf3) {}
+                }
+                if (world.wallets && fs.instance && fs.instance.wig) {
+                    var wgC = fs.instance.wig;
+                    for (var wvk in world.wallets) {
+                        if (!Object.prototype.hasOwnProperty.call(world.wallets, wvk)) continue;
+                        if (Number(wvk) === Number(lanFlow.myVuh)) continue; // 自己的钱包由本机操作权威，避免回滚正在消费的金币
+                        var wsrc = world.wallets[wvk]; if (!wsrc) continue;
+                        var wdst = null;
+                        try { wdst = typeof wgC.unf === "function" ? wgC.unf(Number(wvk)) : (typeof wgC.lui === "function" ? wgC.lui(Number(wvk)) : null); } catch (eGw) {}
+                        if (!wdst) continue;
+                        if (typeof wsrc.g1 === "number" && isFinite(wsrc.g1)) wdst.gold1 = Math.max(0, Number(wsrc.g1.toFixed(1)));
+                        if (typeof wsrc.g2 === "number" && isFinite(wsrc.g2)) wdst.gold2 = Math.max(0, Number(wsrc.g2.toFixed(1)));
+                    }
+                }
+            }
             // 房间门/床状态：客户端按房主快照应用；房主端不覆盖自己本地状态
             if (lanFlow.isClient && world.rooms) {
                 for (var v = 0; v < 12; v++) {
@@ -47310,7 +47654,8 @@ window.__ETC_BOOT__ = function () {
                     // v39.1: 把客户端本机钱包同步到房主侧的镜像钱包，赠礼/余额判断才与客户端同一套数值，不会出现一边有 1000 一边只有 9
                     if (Date.now() - (lanFlow.giftHoldAt || 0) > 450) {
                         try {
-                            var wm = fs.instance && fs.instance.wig && fs.instance.wig.lui ? fs.instance.wig.lui(humanVuh) : null;
+                            var wgi = fs.instance && fs.instance.wig;
+                            var wm = wgi ? (typeof wgi.unf === "function" ? wgi.unf(humanVuh) : (typeof wgi.lui === "function" ? wgi.lui(humanVuh) : null)) : null;
                             if (wm) {
                                 if (typeof st.gold1 === "number" && isFinite(st.gold1)) wm.gold1 = Math.max(0, Math.floor(st.gold1));
                                 if (typeof st.gold2 === "number" && isFinite(st.gold2)) wm.gold2 = Math.max(0, Math.floor(st.gold2));
@@ -47561,13 +47906,16 @@ window.__ETC_BOOT__ = function () {
                 // v40: 房主侧钱包镜像先以对方最新上报的数值为准（避免房主看到旧余额/蜜露导致误判不足或对方收不到）
                 if (fromH.id !== lanFlow.myId && lanLastSnapshot && lanLastSnapshot.players && lanLastSnapshot.players[fromH.id]) {
                     var sps = lanLastSnapshot.players[fromH.id];
-                    var wm0 = fs.instance && fs.instance.wig && fs.instance.wig.lui ? fs.instance.wig.lui(fromH.vuh) : null;
+                    var wg0 = fs.instance && fs.instance.wig;
+                    var wm0 = wg0 ? (typeof wg0.unf === "function" ? wg0.unf(fromH.vuh) : (typeof wg0.lui === "function" ? wg0.lui(fromH.vuh) : null)) : null;
                     if (wm0) {
                         if (typeof sps.gold1 === "number" && isFinite(sps.gold1)) wm0.gold1 = Math.max(0, Math.floor(sps.gold1));
                         if (typeof sps.gold2 === "number" && isFinite(sps.gold2)) wm0.gold2 = Math.max(0, Math.floor(sps.gold2));
                     }
                 }
-                w = fs.instance && fs.instance.wig && fs.instance.wig.lui ? fs.instance.wig.lui(fromH.vuh) : null; wt = fs.instance.wig.lui(toH.vuh);
+                var wgG = fs.instance && fs.instance.wig;
+                w = wgG ? (typeof wgG.unf === "function" ? wgG.unf(fromH.vuh) : wgG.lui(fromH.vuh)) : null;
+                wt = wgG ? (typeof wgG.unf === "function" ? wgG.unf(toH.vuh) : wgG.lui(toH.vuh)) : null;
             } catch (eW0) {}
             if (!w || !wt) msg = "未找到本局钱包";
             else {
@@ -47576,9 +47924,12 @@ window.__ETC_BOOT__ = function () {
                 else {
                     try {
                         var d1 = unit === "gold1" ? amt : 0, d2 = unit === "gold2" ? amt : 0;
-                        fs.instance.wig.sln(fromH.vuh, -d1, -d2);
-                        fs.instance.wig.sln(toH.vuh, d1, d2);
+                        lanWithWalletBypass(function () {
+                            fs.instance.wig.sln(fromH.vuh, -d1, -d2);
+                            fs.instance.wig.sln(toH.vuh, d1, d2);
+                        });
                         var w2 = fs.instance.wig.lui(fromH.vuh);
+                        // 同步刷新房主端 toH 镜像（从 from 扣、给 to 加）已由上面两次 sln 完成
                         ok = !!w2 && Math.floor(Number(w2[unit]) || 0) <= have - amt + 1;
                         if (ok) {
                             lanFlow.giftHoldAt = Date.now();

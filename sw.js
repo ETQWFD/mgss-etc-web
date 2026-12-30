@@ -1,5 +1,5 @@
 /* 猛鬼宿舍 ETC 网页完整版 Service Worker：静态资源缓存 + 503/网络错误重试 */
-const CACHE = 'mgss-etc-web-v40-r2-20261229';
+const CACHE = 'mgss-etc-web-v41-20261230';
 self.addEventListener('install', function(){ self.skipWaiting(); });
 self.addEventListener('activate', function(e){
   e.waitUntil((async function(){
