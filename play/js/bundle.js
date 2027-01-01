@@ -40239,6 +40239,9 @@ window.__ETC_BOOT__ = function () {
     window.__ETC_GET_DICE_LIMIT__ = function () { try { return Math.max(9999, getBlindMax()); } catch (e) { return 9999; } };
     window.__ETC_CAN_BREAK_ALL__ = function () { try { var p = window.__ETC_PLAYER__; return !!(p && p.breakAll); } catch (e) { return false; } };
     window.__ETC_PROD_MULT__ = 1;
+    window.__ETC_TURRET_DMG__ = 1;
+    window.__ETC_APPLY_RAW__ = function (id, v) { return applyRawValue(id, v); };
+    window.__ETC_GET_TURRET_DMG__ = function () { return { mult: Number(window.__ETC_TURRET_DMG__) || 1, hook: window.__ETC_TURRET_HOOK_STATE__ || null }; };
     function loadBmPrefs() {
         // v33: 黑店/黑市全模式强制可用，默认启用；旧版 v3 的 disabled 存档自动迁移为启用。
         var p = { enabled: true, v: 4 };
@@ -40414,7 +40417,7 @@ window.__ETC_BOOT__ = function () {
         } catch (eBm) {}
     }
     function loadMapPrefs() {
-        var p = { enabled: false, normal: 0, plot: 2, night: 0 };
+        var p = { enabled: false, normal: 0, plot: 2, night: 0, troll: 2, puppet: 1 };
         try {
             var raw = safeGet(MAP_KEY);
             if (raw) {
@@ -40422,8 +40425,10 @@ window.__ETC_BOOT__ = function () {
                 if (o && typeof o === "object") {
                     p.enabled = !!o.enabled;
                     if ([0, 1, 11].indexOf(Number(o.normal)) >= 0) p.normal = Number(o.normal);
-                    if ([2, 3, 4, 5, 6, 7, 8, 10, 11, 12].indexOf(Number(o.plot)) >= 0) p.plot = Number(o.plot);
+                    if ([2, 3, 5, 6, 7, 10, 11, 12].indexOf(Number(o.plot)) >= 0) p.plot = Number(o.plot);
                     if (Number(o.night) >= 0 && Number(o.night) <= 6) p.night = Number(o.night);
+                    if (Number(o.troll) === 2 || Number(o.troll) === 21) p.troll = Number(o.troll);
+                    if (Number(o.puppet) === 1 || Number(o.puppet) === 20) p.puppet = Number(o.puppet);
                 }
             }
         } catch (e) {}
@@ -40506,7 +40511,7 @@ window.__ETC_BOOT__ = function () {
                         if ([0, 1, 11].indexOf(nv) >= 0) this.sta = nv;
                     } else if (s.mode === i.Plot) {
                         var pv = Number(mp.plot);
-                        if ([2, 3, 4, 5, 6, 7, 8, 10, 11, 12].indexOf(pv) >= 0) this.uls = pv;
+                        if ([2, 3, 5, 6, 7, 10, 11, 12].indexOf(pv) >= 0) this.uls = pv;
                         try { x.instance.init(); } catch (e) {}
                     } else if (s.mode === i.Nightmare) {
                         var ntv = Number(mp.night);
@@ -40529,6 +40534,8 @@ window.__ETC_BOOT__ = function () {
                         if (s.mode === i.Normal) t = Number(mpS.normal);
                         else if (s.mode === i.Plot) t = Number(mpS.plot);
                         else if (s.mode === i.Nightmare) t = Number(mpS.night);
+                        else if (s.mode === i.Troll) t = (Number(mpS.troll) === 21 ? 21 : 2);
+                        else if (s.mode === i.Puppet) t = (Number(mpS.puppet) === 20 ? 20 : 1);
                         try { console.log("ETC map override swe mode=" + s.mode + " map=" + t); } catch (e0) {}
                     }
                 } catch (e1) { console.warn("ETC map swe error", e1); }
@@ -40636,6 +40643,7 @@ window.__ETC_BOOT__ = function () {
         vals.hunterSpeed = (window.__ETC_HUNTER__ && window.__ETC_HUNTER__.speedRate) || 5;
         vals.playerSpeed = (window.__ETC_PLAYER__ && window.__ETC_PLAYER__.speedRate) || 3;
         vals.prodRate = roundShow(Number(window.__ETC_PROD_MULT__) || 1, 3);
+        vals.turretDmg = roundShow(Number(window.__ETC_TURRET_DMG__) || 1, 3);
         vals.blindCount = getBlindMax();
         var pe0 = getPlayerEntity();
         vals.blindUsed = pe0 ? (Number(pe0.cxv) || 0) : 0;
@@ -40689,6 +40697,7 @@ window.__ETC_BOOT__ = function () {
             vals.bedLv = bed ? Number(bed.level) || 1 : null;
             vals.prodLv = bed ? Number(bed.level) || 1 : null;
             vals.prodRate = roundShow(Number(window.__ETC_PROD_MULT__) || 1, 3);
+            vals.turretDmg = roundShow(Number(window.__ETC_TURRET_DMG__) || 1, 3);
             var gc = getGameConsole(ctx);
             vals.gameLv = gc ? Number(gc.level) || 1 : null;
         } else {
@@ -40758,6 +40767,63 @@ window.__ETC_BOOT__ = function () {
                 var oldRate = Number(safeGet("ETC_PROD_RATE_V1"));
                 window.__ETC_PROD_MULT__ = (isFinite(oldRate) && oldRate > 0) ? clampNum(oldRate, 0.01, 100000) : 1;
             }
+        } catch (e) {}
+    }
+    /* v42: 炮台伤害倍率 —— 在子弹命中结算入口统一乘算（只对己方归属子弹生效，兼容全部炮台） */
+    function etcGetMyVuh() {
+        try { if (fs.instance && fs.instance.player && fs.instance.player.vuh != null) return fs.instance.player.vuh; } catch (e) {}
+        try { if (rs.instance && rs.instance.player && rs.instance.player.vuh != null) return rs.instance.player.vuh; } catch (e) {}
+        try { var pe = getPlayerEntity(); if (pe && pe.vuh != null) return pe.vuh; } catch (e) {}
+        return null;
+    }
+    function ensureTurretDmgHook() {
+        try {
+            var mult = Number(window.__ETC_TURRET_DMG__) || 1;
+            var S = (typeof _s !== "undefined") ? _s : null;
+            if (!S || !S.prototype) return;
+            var wrapFn = function (name) {
+                var orig = S.prototype[name];
+                if (typeof orig !== "function" || orig.__etcTurretWrapped) return;
+                var wrapped = function (t, i, s2, e, h, n, l, r) {
+                    var applied = 1;
+                    try {
+                        var m = Number(window.__ETC_TURRET_DMG__) || 1;
+                        if (m !== 1 && t && typeof t === "object") {
+                            var owner = t.vuh;
+                            var my = etcGetMyVuh();
+                            if (owner != null && my != null && owner === my) {
+                                var hasYxc = (typeof t.yxc === "number" && isFinite(t.yxc));
+                                var hasYxc2 = (t.data && typeof t.data.yxc === "number" && isFinite(t.data.yxc));
+                                if (hasYxc) { t.yxc = t.yxc * m; applied = m; }
+                                else if (hasYxc2) { t.data.yxc = t.data.yxc * m; applied = m; }
+                            }
+                        }
+                    } catch (eM) {}
+                    if (applied !== 1) {
+                        try { return orig.apply(this, arguments); }
+                        finally {
+                            try {
+                                if (typeof t.yxc === "number") t.yxc = t.yxc / applied;
+                                else if (t.data && typeof t.data.yxc === "number") t.data.yxc = t.data.yxc / applied;
+                            } catch (eR) {}
+                        }
+                    }
+                    return orig.apply(this, arguments);
+                };
+                wrapped.__etcTurretWrapped = true;
+                S.prototype[name] = wrapped;
+            };
+            wrapFn("xaf");   // 命中怪物/建筑结算
+            wrapFn("hhu");   // 撞墙/障碍结算
+            S.prototype.__etcTurretHooked = true;
+            window.__ETC_TURRET_HOOK_STATE__ = { installed: true, names: ["xaf", "hhu"] };
+        } catch (e) { try { window.__ETC_TURRET_HOOK_STATE__ = { installed: false, err: String(e) }; } catch (e2) {} }
+    }
+    function applyTurretDmgAuto() {
+        try {
+            ensureTurretDmgHook();
+            var savedTd = Number(safeGet("ETC_TURRET_DMG_V1"));
+            window.__ETC_TURRET_DMG__ = (isFinite(savedTd) && savedTd > 0) ? clampNum(savedTd, 0.01, 100000) : 1;
         } catch (e) {}
     }
     function applyRawValue(id, value) {
@@ -40854,7 +40920,7 @@ window.__ETC_BOOT__ = function () {
                 if ([0, 1, 11].indexOf(mv) < 0) throw new Error("普通地图ID仅支持 0、1、11");
                 mp.normal = mv;
             } else if (id === "mapPlot") {
-                if ([2, 3, 4, 5, 6, 7, 8, 10, 11, 12].indexOf(mv) < 0) throw new Error("剧情地图ID仅支持 2-8、10、11、12");
+                if ([2, 3, 5, 6, 7, 10, 11, 12].indexOf(mv) < 0) throw new Error("剧情地图ID仅支持 2、3、5、6、7、10、11、12");
                 mp.plot = mv;
             } else {
                 if (mv < 0 || mv > 6) throw new Error("噩梦地图序号仅支持 0-6");
@@ -40936,6 +41002,14 @@ window.__ETC_BOOT__ = function () {
             try { safeSet("ETC_PROD_RATE_V1", "0"); } catch (e0) {}
             try { ensureProdHook(); } catch (e4) {}
             return roundShow(multP, 3);
+        }
+        if (id === "turretDmg") {
+            var multT = clampNum(value, 0.01, 100000);
+            window.__ETC_TURRET_DMG__ = multT;
+            safeSet("ETC_TURRET_DMG_V1", String(multT));
+            try { ensureTurretDmgHook(); } catch (eTd0) {}
+            try { console.log("ETC turret damage multiplier = x" + multT); } catch (eTd1) {}
+            return roundShow(multT, 3);
         }
         // 以下为对局内实时修改
         var ctx = getMatchCtx();
@@ -41142,6 +41216,7 @@ window.__ETC_BOOT__ = function () {
         bedLv: { id: "bedLv", tab: "match", label: "床铺等级（1-10）", kind: "int", maxLen: 2 },
         prodLv: { id: "prodLv", tab: "match", label: "产币等级（1-10）", kind: "int", maxLen: 2 },
         prodRate: { id: "prodRate", tab: "match", label: "全建筑产速倍率（×）", kind: "float", maxLen: 10 },
+        turretDmg: { id: "turretDmg", tab: "match", label: "炮台伤害倍率（×，全炮台）", kind: "float", maxLen: 10 },
         gameLv: { id: "gameLv", tab: "match", label: "游戏机等级（1-10）", kind: "int", maxLen: 2 },
         keyCount: { id: "keyCount", tab: "map", label: "隐藏房钥匙数量（0=无限，要多少填多少）", kind: "int", maxLen: 6 },
         mapNormal: { id: "mapNormal", tab: "map", label: "普通地图ID（0/1/11）", kind: "int", maxLen: 2 },
@@ -41169,7 +41244,7 @@ window.__ETC_BOOT__ = function () {
         DEFS["tskin_" + td] = { id: "tskin_" + td, tab: "item", label: "猎梦皮肤：" + TROLL_SKIN_NAMES[td], kind: "int", maxLen: 6 };
     }
     var APPLY_ORDER = ["gold", "fragment", "dice", "meow", "troll", "diceCP", "skinFrag",
-        "mGold", "mLight", "doorLv", "doorHpMax", "doorHp", "bedLv", "prodLv", "prodRate", "gameLv",
+        "mGold", "mLight", "doorLv", "doorHpMax", "doorHp", "bedLv", "prodLv", "prodRate", "turretDmg", "gameLv",
         "keyCount", "mapNormal", "mapPlot", "mapNight", "hunterLv", "hunterSpeed", "playerSpeed", "blindCount", "blindUsed"];
     for (var bmi = 0; bmi < BM_TOTAL; bmi++) APPLY_ORDER.push("bm_" + bmi);
     for (var sa = 0; sa < SHOP_KEYS.length; sa++) { APPLY_ORDER.push("shop_" + SHOP_KEYS[sa]); APPLY_ORDER.push("own_" + SHOP_KEYS[sa]); }
@@ -41304,7 +41379,7 @@ window.__ETC_BOOT__ = function () {
         var logoDot = new Laya.Sprite(); logoDot.pos(20, 18); logoDot.size(10, 10); logoDot.mouseEnabled = false;
         logoDot.graphics.drawCircle(5, 5, 5, C.accent); panel.addChild(logoDot);
         txt(panel, "ETC 游戏修改器", 36, 8, 240, 34, 25, "#f3f8ff", "left", true);
-        txt(panel, "v41", 218, 12, 44, 28, 15, C.gold, "left", true);
+        txt(panel, "v42", 218, 12, 44, 28, 15, C.gold, "left", true);
         var panelSub = txt(panel, "猛鬼宿舍 17.2.1 · 修改人 ETC · 开发者 2416444244@qq.com", 36, 38, 404, 20, 11, C.muted, "left", false);
         showModesTopBtn = mkBtn(panel, 452, 14, 140, 38, "显示全模式", "#1f3a2e", "#3f8a68", "#bfffe3", 14, function () { toggleShowAllModes(); });
         showModesTopBtn.name = "etc_btn_show_modes_top";
@@ -41324,10 +41399,11 @@ window.__ETC_BOOT__ = function () {
             { id: "shop", label: "商店" },
             { id: "hunter", label: "猎梦" },
             { id: "map", label: "地图" },
+            { id: "mode", label: "模式" },
             { id: "log", label: "日志" }
         ];
         // 左侧纵向导航（宽 142，9 项均分；彻底解决顶部 9 个 tab 拥挤问题）
-        var sideX = 12, sideY = 94, sideW = 142, sideH = 52, sideStep = 59;
+        var sideX = 12, sideY = 94, sideW = 142, sideH = 48, sideStep = 53;
         var pages = {}, tabBtns = {};
         switchTabRef = null;
         for (var ti = 0; ti < tabs.length; ti++) {
@@ -41400,18 +41476,18 @@ window.__ETC_BOOT__ = function () {
         updateShowModesButtons();
 
         // 对局页
-        var matchIds = ["mGold", "mLight", "doorLv", "doorHp", "doorHpMax", "bedLv", "prodLv", "prodRate", "gameLv"];
-        for (var mi = 0; mi < matchIds.length; mi++) addRow("match", matchIds[mi], mi, 42);
-        matchHintText = txt(pages.match, "", 16, 388, 588, 22, 14, C.muted, "left", false);
-        mkBtn(pages.match, 16, 416, 190, 42, "对局金币 +1万", C.card2, C.line, C.gold, 16, function () { quickAdd("mGold", 10000); });
-        mkBtn(pages.match, 215, 416, 190, 42, "对局闪电 +1万", C.card2, C.line, C.gold, 16, function () { quickAdd("mLight", 10000); });
-        mkBtn(pages.match, 414, 416, 190, 42, "回满门血", C.card2, C.line, C.green, 17, function () { fullDoor(); });
-        txt(pages.match, "说明：需在对局中且已建造对应建筑；点『保存全部并应用』后立即生效。\n『全建筑产速倍率』对所有己方产金币/闪电建筑统一乘算（例：填10=床/矿机/游戏机/娃娃机全部10倍），升级后仍保持倍率。", 16, 462, 588, 46, 12.5, C.dim, "left", false);
-        var blindBtnM = mkBtn(pages.match, 16, 514, 588, 40, "", "#1f4d3b", "#3fce9a", "#d6ffef", 15, function () { toggleBlindPick(); updateBlindPickUI(); });
+        var matchIds = ["mGold", "mLight", "doorLv", "doorHp", "doorHpMax", "bedLv", "prodLv", "prodRate", "turretDmg", "gameLv"];
+        for (var mi = 0; mi < matchIds.length; mi++) addRow("match", matchIds[mi], mi, 34);
+        matchHintText = txt(pages.match, "", 16, 350, 588, 22, 14, C.muted, "left", false);
+        mkBtn(pages.match, 16, 388, 190, 38, "对局金币 +1万", C.card2, C.line, C.gold, 16, function () { quickAdd("mGold", 10000); });
+        mkBtn(pages.match, 215, 388, 190, 38, "对局闪电 +1万", C.card2, C.line, C.gold, 16, function () { quickAdd("mLight", 10000); });
+        mkBtn(pages.match, 414, 388, 190, 38, "回满门血", C.card2, C.line, C.green, 17, function () { fullDoor(); });
+        txt(pages.match, "说明：需在对局中且已建造对应建筑；点『保存全部并应用』立即生效。\n『全建筑产速倍率』对己方产币/闪电建筑乘算；『炮台伤害倍率』对己方所有炮台命中的伤害乘算（1=原版）。", 16, 430, 588, 48, 12.5, C.dim, "left", false);
+        var blindBtnM = mkBtn(pages.match, 16, 484, 588, 38, "", "#1f4d3b", "#3fce9a", "#d6ffef", 15, function () { toggleBlindPick(); updateBlindPickUI(); });
         blindBtnM.name = "etc_btn_blind_pick_match";
         blindPickBtns.push(blindBtnM);
         updateBlindPickUI();
-        var skillBtnM = mkBtn(pages.match, 16, 560, 588, 40, "", "#1f4d3b", "#3fce9a", "#d6ffef", 15, function () { toggleSkillPick(); updateSkillPickUI(); });
+        var skillBtnM = mkBtn(pages.match, 16, 530, 588, 38, "", "#1f4d3b", "#3fce9a", "#d6ffef", 15, function () { toggleSkillPick(); updateSkillPickUI(); });
         skillBtnM.name = "etc_btn_skill_pick_match";
         skillPickBtns.push(skillBtnM);
         updateSkillPickUI();
@@ -41423,21 +41499,21 @@ window.__ETC_BOOT__ = function () {
         mkBtn(pages.map, 16, 162, 190, 36, "经典地图 0", C.card2, C.line, C.text, 16, function () { pickMap("mapNormal", 0); });
         mkBtn(pages.map, 215, 162, 190, 36, "经典·新 1", C.card2, C.line, C.text, 16, function () { pickMap("mapNormal", 1); });
         mkBtn(pages.map, 414, 162, 190, 36, "绝对安全 11", C.card2, C.line, C.text, 16, function () { pickMap("mapNormal", 11); });
-        var plot1 = [[2, "冰雪 2"], [3, "苔藓 3"], [4, "一网 4"], [5, "变卖 5"], [6, "花钱 6"]];
-        var plot2 = [[7, "独活 7"], [8, "专属 8"], [10, "回收 10"], [11, "安全 11"], [12, "可控 12"]];
+        var plot1 = [[2, "冰雪 2"], [3, "苔藓 3"], [11, "一网打尽 11"], [10, "回收伥鬼 10"]];
+        var plot2 = [[12, "可防可控 12"], [5, "强行变卖 5"], [6, "帮你花钱 6"], [7, "只能活一个 7"]];
         for (var p1 = 0; p1 < plot1.length; p1++) {
             (function (item, idx) {
-                mkBtn(pages.map, 16 + idx * 118, 204, 112, 36, item[1], "#1b2a40", C.line, "#cfe0f7", 15, function () { pickMap("mapPlot", item[0]); });
+                mkBtn(pages.map, 16 + idx * 147, 204, 140, 36, item[1], "#1b2a40", C.line, "#cfe0f7", 14.5, function () { pickMap("mapPlot", item[0]); });
             })(plot1[p1], p1);
         }
         for (var p2 = 0; p2 < plot2.length; p2++) {
             (function (item, idx) {
-                mkBtn(pages.map, 16 + idx * 118, 246, 112, 36, item[1], "#1b2a40", C.line, "#cfe0f7", 15, function () { pickMap("mapPlot", item[0]); });
+                mkBtn(pages.map, 16 + idx * 147, 246, 140, 36, item[1], "#1b2a40", C.line, "#cfe0f7", 14.5, function () { pickMap("mapPlot", item[0]); });
             })(plot2[p2], p2);
         }
         mapToggleBtn = mkBtn(pages.map, 16, 292, 274, 42, "", C.card2, C.line, C.gold, 16, function () { toggleMapEnabled(); });
         mapEnableBtn = mkBtn(pages.map, 300, 292, 304, 42, "保存并立即启用地图", "#243a2f", "#3c7a5d", "#9ff3cd", 17, function () { saveAndEnableMap(); });
-        txt(pages.map, "说明：开启强制地图后，从任意模式入口开局都会覆盖为该ID的下一局地图。\n普通地图仅支持 0/1/11；剧情地图支持 2-8、10、11、12；噩梦支持 0-6。", 16, 344, 588, 42, 14, C.dim, "left", false);
+        txt(pages.map, "说明：开启强制地图后，从任意模式入口开局都会覆盖为该ID的下一局地图。\n普通地图仅支持 0/1/11；剧情地图仅支持真实存在的 2/3/5/6/7/10/11/12；噩梦支持 0-6。", 16, 344, 588, 42, 13.5, C.dim, "left", false);
         txt(pages.map, "隐藏房间（普通 / 冰雪剧情 / 森林有鬼）", 16, 396, 588, 24, 15, C.gold, "left", true);
         txt(pages.map, "隐藏房钥匙（0=无限）", 16, 428, 300, 34, 14, "#dbe7f7", "left", false);
         var kcBox = new Laya.Sprite();
@@ -41677,6 +41753,37 @@ window.__ETC_BOOT__ = function () {
         _ib.name = "etc_hunter_toggle_infBox";
         hunterToggleBtns["infBox"] = _ib;
         txt(pages.hunter, "说明：以上功能在『猎梦者模式』对局中实时生效。\n穿墙可穿过房门与建筑，但地图边界仍会阻挡，无法越界；关闭穿墙后无法再挤过墙体缝隙。\n魔盒无限使用默认开启：每次点击必定获得技能，拿完所有技能后自动循环并叠加，可无限开盒；\n魔盒角标实时读取『存档』页的猎梦魔盒数量，修改数量后立即刷新（为 0 时显示 999/3）。\n等级范围 1-13，移速倍率 1-10（基础 4.5，倍数直接写入角色速度）。", 16, 444, 588, 72, 12.5, C.dim, "left", false);
+
+        // v42 模式页：集中全部真实可玩的原版模式入口（不伪造未实装玩法）
+        txt(pages.mode, "全模式直启 · 已解锁全部原版玩法", 16, 2, 588, 26, 17, C.gold, "left", true);
+        txt(pages.mode, "点按钮即进入对应模式/地图选择；『强制地图』会自动设为所选地图并开启。", 16, 28, 588, 22, 12.5, C.muted, "left", false);
+        var modeBtnDefs = [
+            ["经典模式", "normal", 0, C.card2, C.line, C.text],
+            ["剧情 · 冰雪地图 2", "plot", 2, "#1b3350", "#4a86c8", "#d9ecff"],
+            ["剧情 · 苔藓密室 3", "plot", 3, "#1b2a40", C.line, "#cfe0f7"],
+            ["剧情 · 一网打尽 11", "plot", 11, "#1b2a40", C.line, "#cfe0f7"],
+            ["剧情 · 回收伥鬼 10", "plot", 10, "#1b2a40", C.line, "#cfe0f7"],
+            ["剧情 · 可防可控 12", "plot", 12, "#1b2a40", C.line, "#cfe0f7"],
+            ["剧情 · 强行变卖 5", "plot", 5, "#1b2a40", C.line, "#cfe0f7"],
+            ["剧情 · 帮你花钱 6", "plot", 6, "#1b2a40", C.line, "#cfe0f7"],
+            ["剧情 · 只能活一个 7", "plot", 7, "#1b2a40", C.line, "#cfe0f7"],
+            ["猎梦者模式（原版）", "troll", 2, "#2a1f38", "#7d5bb5", "#e9dcff"],
+            ["猎梦者 · 彻底疯狂", "troll", 21, "#2a1f38", "#7d5bb5", "#e9dcff"],
+            ["伥鬼与天使", "puppet", 1, "#2a1f38", "#7d5bb5", "#e9dcff"],
+            ["伥鬼与天使 · 火力不足", "puppet", 20, "#2a1f38", "#7d5bb5", "#e9dcff"],
+            ["七怪夜谈（7 张地图）", "nightmare", 0, "#2a2438", "#8a6ac8", "#e6d9ff"],
+            ["森林有鬼（免时段限制）", "compound", null, "#1f3a2e", "#3f8a68", "#bfffe3"],
+            ["孙小美不能死", "cannodie", null, "#3a2c1f", "#b58b3f", "#ffe7b8"],
+            ["局域网联机大厅（最多6真人）", "coop", null, "#1f3350", "#4a86c8", "#d9ecff"]
+        ];
+        for (var mb = 0; mb < modeBtnDefs.length; mb++) {
+            (function (md, idx) {
+                var col = idx % 2, row = Math.floor(idx / 2);
+                var b = mkBtn(pages.mode, col === 0 ? 16 : 316, 56 + row * 46, 288, 40, md[0], md[3], md[4], md[5], 14.5, function () { etcLaunchMode(md[1], md[2]); });
+                b.name = "etc_mode_" + md[1] + (md[2] != null ? "_" + md[2] : "");
+            })(modeBtnDefs[mb], mb);
+        }
+        txt(pages.mode, "说明：以上均为游戏内真实存在的模式/地图，无需碎片即可进入。\n「双人模式」原版只有占位提示、没有双人玩法；真人联机请用『局域网联机大厅』。\n冰雪地图/喵喵魔盒的自选奖励已扩展为全物品池（含加特林全等级），可在『对局』页开关自选。", 16, 472, 588, 54, 12, C.dim, "left", false);
 
         var logInfoText = txt(pages.log, "", 16, 0, 588, 24, 15, C.gold, "left", true);
         var logBox = new Laya.Sprite();
@@ -42120,7 +42227,7 @@ window.__ETC_BOOT__ = function () {
             }
         }
     }
-    var ETC_BUILD_VERSION = 40;
+    var ETC_BUILD_VERSION = 42;
     var updateDialogLayer = null, lastAutoUpdateTry = 0;
     function showUpdateDialog(opts) {
         refreshStage();
@@ -42710,6 +42817,13 @@ window.__ETC_BOOT__ = function () {
         return null;
     }
     // 读取真实地图网格边界（Na._map 渲染器的 bhw=列数、cnk=行数，方向不会颠倒）。
+    function etcResolveMapApi() {
+        try { var gm0 = etcGetGameMap(); if (gm0 && gm0._map && typeof gm0._map.jty === "function") return gm0._map; } catch (e0) {}
+        try { var gm1 = etcGetGameMap(); if (gm1 && typeof gm1.jty === "function") return gm1; } catch (e1) {}
+        try { var k = fs.instance && fs.instance.kfq; if (k && k._map && typeof k._map.jty === "function") return k._map; } catch (e2) {}
+        try { var bm0 = getMatchCtx().bm; if (bm0 && bm0._map && typeof bm0._map.jty === "function") return bm0._map; } catch (e3) {}
+        return null;
+    }
     function etcMapBounds() {
         try {
             var gm = etcGetGameMap();
@@ -44065,6 +44179,79 @@ window.__ETC_BOOT__ = function () {
     }
 
     // v40: 喵喵魔盒自选（原版 lky 随机选 ckj 奖励；这里在开奖前弹出同一套可搜索自选窗）
+    /* v42: 剧情/冰雪等模式只配置了 iiz 基础表，导致加特林/双管等物品 ydi 返回空 -> 建造出来不显示也不能用。
+       这里在 ydi 查不到时按「冰雪专用表 bto -> 原版完整表 izo」回退，用的都是原版真实等级数据。 */
+    function ensurePlotItemConfigFix() {
+        try {
+            var cms = fs.instance && fs.instance.cms;
+            if (!cms || typeof cms.ydi !== "function" || cms.__etcPlotCfgFixInstalled) return;
+            var origYdi = cms.ydi;
+            cms.ydi = function (t, e) {
+                var r = origYdi.apply(this, arguments);
+                if (r) return r;
+                try {
+                    var a = null;
+                    if (typeof s !== "undefined" && typeof i !== "undefined" && s.mode === i.Plot && this.bto && this.bto[t]) {
+                        var bt = this.bto[t];
+                        if (bt && bt[Number(e) - 1]) a = bt[Number(e) - 1];
+                    }
+                    if (!a && this.izo && this.izo[t]) {
+                        var it = this.izo[t];
+                        if (it && it[Number(e) - 1]) a = it[Number(e) - 1];
+                    }
+                    if (a) return a;
+                } catch (eF) {}
+                return r;
+            };
+            cms.__etcPlotCfgFixInstalled = true;
+            try { console.log("ETC all-mode item config fallback installed"); } catch (e0) {}
+        } catch (e) {}
+    }
+    window.__ETC_ITEMCFG_FIX__ = ensurePlotItemConfigFix;
+
+    /* v42: 加特林显示/使用兜底 —— 原版 nh.evh 在加载/prefab 回调时序异常时可能出现 cms 隐藏或 kvo 未可见，这里在每次状态刷新后强制恢复可见，并延迟复检一次 */
+    var __etcGatlingFixInstalled = false;
+    function installGatlingDisplayFix() {
+        if (__etcGatlingFixInstalled) return;
+        try {
+            if (typeof nh === "undefined" || !nh.prototype || typeof nh.prototype.evh !== "function") return;
+            var origEvh = nh.prototype.evh;
+            if (origEvh.__etcGatlingWrapped) { __etcGatlingFixInstalled = true; return; }
+            var wrappedEvh = function (t, i) {
+                var ret = origEvh.apply(this, arguments);
+                try {
+                    if (t) {
+                        var fixVis = function () {
+                            try {
+                                if (t.cms) { t.cms.visible = true; if (t.cms.skin === "") { /* skin 由 kvo 子节点显示，保留原样 */ } }
+                                if (t.kvo) { t.kvo.visible = true; try { t.kvo.alpha = 1; } catch (eA) {} }
+                                if (t.gZ && t.gZ.length) {
+                                    var lv = Math.max(1, Number(t.level) || 1);
+                                    for (var gi = 0; gi < t.gZ.length; gi++) {
+                                        var node = t.gZ[gi];
+                                        if (!node) continue;
+                                        if (gi === lv - 1 || gi === 0) node.visible = true;
+                                    }
+                                }
+                                if (t.arrow && typeof t.arrow.set_visible === "function") { /* 原版控制开火按钮显隐，不强行显示 */ }
+                            } catch (eF) {}
+                        };
+                        fixVis();
+                        try { Laya.timer.once(500, null, fixVis); } catch (eT) {}
+                        try { Laya.timer.once(1500, null, fixVis); } catch (eT2) {}
+                        try { console.log("ETC gatling fix applied level=" + t.level + " kvo=" + (t.kvo ? 1 : 0) + " gZ=" + (t.gZ ? t.gZ.length : 0)); } catch (eLog) {}
+                    }
+                } catch (e0) {}
+                return ret;
+            };
+            wrappedEvh.__etcGatlingWrapped = true;
+            nh.prototype.evh = wrappedEvh;
+            __etcGatlingFixInstalled = true;
+            console.log("ETC gatling display fix installed");
+        } catch (e) { try { console.warn("ETC gatling fix", e); } catch (e2) {} }
+    }
+    window.__ETC_GATLING_FIX__ = installGatlingDisplayFix;
+
     window.__ETC_MEOW_SELF_PICK__ = function (mx, my, mapObj) {
         function proceed(sel) {
             try {
@@ -44074,26 +44261,84 @@ window.__ETC_BOOT__ = function () {
                     try { mapObj.lky(mx, my); } finally { window.__ETC_MEOW_SELF_PICK__ = fn; }
                     return;
                 }
-                var idx = parseInt(sel, 10);
                 var ck = mapObj.ckj || [];
-                if (!(idx >= 0) || idx >= ck.length) idx = Math.floor(Math.random() * ck.length);
-                try {
-                    if (/godRiver/i.test(String(ck[idx] || ""))) window.__ETC_SELF_GODRIVER_UNTIL__ = Date.now() + 20000;
-                } catch (eGf) {}
-                mapObj.lky(mx, my, idx);
+                var key = String(sel);
+                var idx = -1;
+                // 兼容旧版传索引的调用
+                if (/^\d+$/.test(key) && !etcBoxConfigFor(key)) {
+                    var oldIdx = parseInt(key, 10);
+                    if (oldIdx >= 0 && oldIdx < ck.length) key = String(ck[oldIdx]);
+                }
+                if (key === "random") {
+                    var fn2 = window.__ETC_MEOW_SELF_PICK__;
+                    window.__ETC_MEOW_SELF_PICK__ = null;
+                    try { mapObj.lky(mx, my); } finally { window.__ETC_MEOW_SELF_PICK__ = fn2; }
+                    return;
+                }
+                try { if (/godRiver/i.test(key)) window.__ETC_SELF_GODRIVER_UNTIL__ = Date.now() + 20000; } catch (eGf) {}
+                for (var ci = 0; ci < ck.length; ci++) { if (String(ck[ci]) === key) { idx = ci; break; } }
+                if (idx >= 0) { mapObj.lky(mx, my, idx); return; }
+                // v42: 自选池扩展到全部合法魔盒物品（含加特林等原 ckj 未收录的炮台）。
+                // 原版 lky(t,i,s) 为 this.ckj[s] || h，这里临时把 key 放进 ckj 末尾再传给原函数，不改变原池。
+                if (typeof etcBoxConfigFor === "function" && etcBoxConfigFor(key)) {
+                    ck.push(key);
+                    try {
+                        mapObj.lky(mx, my, ck.length - 1);
+                        try { console.log("ETC meow placed extra key=" + key); } catch (eLg) {}
+                    } finally {
+                        try { ck.pop(); } catch (ePop) {}
+                    }
+                    return;
+                }
+                // 兜底：仍走原版随机
+                var fn3 = window.__ETC_MEOW_SELF_PICK__;
+                window.__ETC_MEOW_SELF_PICK__ = null;
+                try { mapObj.lky(mx, my); } finally { window.__ETC_MEOW_SELF_PICK__ = fn3; }
             } catch (eP) { try { console.warn("ETC meow proceed", eP); } catch (eP2) {} }
         }
         try {
             if (!isBlindPickOn() || typeof window.__ETC_OPEN_DICE_CHOOSER__ !== "function" || !mapObj || !mapObj.lky) { proceed("random"); return; }
             var items = [["random", "随机（原版概率）", "build/meow_1.png"]];
+            var added = {};
+            var pushKey = function (key, label) {
+                if (!key || key === "random" || added[key]) return;
+                var cfg = null;
+                try { cfg = etcBoxConfigFor(key); } catch (eCfg) {}
+                if (!cfg) return;
+                added[key] = true;
+                var nm = BOX_NAMES[key] || cfg[0] || key;
+                items.push([key, label || (nm + "（" + key + "）"), diceItemIcon(key)]);
+            };
+            // 加特林全等级置顶，方便直接看到并选择
+            try {
+                var cmsG = fs.instance && fs.instance.cms;
+                if (cmsG && typeof cmsG.keys === "function") {
+                    var gkeys = (cmsG.keys() || []).map(function (x) { return String(x); }).filter(function (x) { return /^gatling_\d+$/.test(x); });
+                    gkeys.sort(function (a, b) { return (parseInt(a.split("_")[1], 10) || 0) - (parseInt(b.split("_")[1], 10) || 0); });
+                    for (var gk = 0; gk < gkeys.length; gk++) pushKey(gkeys[gk]);
+                }
+            } catch (eG0) {}
             var ck2 = mapObj.ckj || [];
-            for (var i = 0; i < ck2.length; i++) {
-                var k = ck2[i], cfg = null;
-                try { cfg = etcBoxConfigFor(k); } catch (eCfg) {}
-                var nm = BOX_NAMES[k] || (cfg && cfg[0]) || k;
-                items.push([String(i), nm + "（" + k + "）", diceItemIcon(k)]);
+            for (var i = 0; i < ck2.length; i++) pushKey(String(ck2[i]));
+            // 全量合法物品池（与原版修勾盲盒池一致，含全部炮台等级）
+            var allDefs = [];
+            try { allDefs = (typeof getBoxItemDefs === "function" ? getBoxItemDefs() : []); } catch (eAll) {}
+            for (var ai = 0; ai < allDefs.length; ai++) {
+                var dkey = allDefs[ai] && allDefs[ai][0];
+                if (dkey) pushKey(String(dkey));
             }
-            window.__ETC_OPEN_DICE_CHOOSER__(function (sel) { proceed(sel); }, { mode: "box", title: "喵喵魔盒 · 任选本次奖励", defaultSel: "random", items: items });
+            // 显式确保加特林全等级在列
+            try {
+                var cms0 = fs.instance && fs.instance.cms;
+                if (cms0 && typeof cms0.keys === "function") {
+                    var allKeys = cms0.keys() || [];
+                    for (var ki = 0; ki < allKeys.length; ki++) {
+                        var kk = String(allKeys[ki]);
+                        if (/^gatling_\d+$/.test(kk)) pushKey(kk);
+                    }
+                }
+            } catch (eGat) {}
+            window.__ETC_OPEN_DICE_CHOOSER__(function (sel) { proceed(sel); }, { mode: "box", title: "喵喵魔盒 · 任选本次奖励（全物品池）", defaultSel: "random", items: items });
         } catch (eM) { proceed("random"); }
     };
     var diceHooksDone = false;
@@ -48261,10 +48506,97 @@ window.__ETC_BOOT__ = function () {
             for (var fi = 0; fi < flags.length; fi++) {
                 if (!Number(d[flags[fi]])) { d[flags[fi]] = 1; changed = true; }
             }
+            // v42: 解锁剧情/猎梦者/伥鬼与天使地图列表中的全部地图卡片（原版第6列=1 才可点）
+            var mapLists = ["_plotInfo", "_trollInfo", "_puppetInfo"];
+            for (var ml = 0; ml < mapLists.length; ml++) {
+                var rows = d[mapLists[ml]];
+                if (rows && rows.length) {
+                    for (var ri = 0; ri < rows.length; ri++) {
+                        if (rows[ri] && rows[ri].length > 5 && Number(rows[ri][5]) !== 1) { rows[ri][5] = 1; changed = true; }
+                    }
+                }
+            }
             if (changed) { try { P.hzf(); } catch (eSave) {} }
             return changed;
         } catch (eU) { return false; }
     }
+    function etcSetMapPrefAndEnable(kind, val) {
+        try {
+            var mp = window.__ETC_MAP_PREFS__;
+            if (!mp) mp = window.__ETC_MAP_PREFS__ = { enabled: true, normal: 0, plot: 2, night: 0 };
+            mp.enabled = true;
+            if (kind === "normal" && [0, 1, 11].indexOf(Number(val)) >= 0) mp.normal = Number(val);
+            if (kind === "plot" && [2, 3, 4, 5, 6, 7, 8, 10, 11, 12].indexOf(Number(val)) >= 0) mp.plot = Number(val);
+            if (kind === "night" && Number(val) >= 0 && Number(val) <= 6) mp.night = Number(val);
+            if (kind === "troll") mp.troll = (Number(val) === 21 ? 21 : 2);
+            if (kind === "puppet") mp.puppet = (Number(val) === 20 ? 20 : 1);
+            saveMapPrefs();
+            try { orig = readAllValues(); redrawAllFields(); updateKeypadUI(); updateMapTabState(); } catch (eUi) {}
+        } catch (e) {}
+    }
+    function etcLaunchMode(kind, mapId) {
+        var pi = lastMainPi;
+        try { if (!pi && typeof Pi !== "undefined" && Pi.instance) pi = lastMainPi = Pi.instance; } catch (ePi) {}
+        try { if (pi && pi.showBtn) {} } catch (eS) {}
+        if (kind !== "coop" && !pi) {
+            try { h.instance && h.instance.mox && h.instance.mox(h.instance.mok, "未找到主界面，请先返回主界面"); } catch (eM) {}
+            return false;
+        }
+        try { closePanel(); } catch (eC) {}
+        try {
+            if (kind === "normal") { etcSetMapPrefAndEnable("normal", mapId == null ? 0 : mapId); pi.rpt(); }
+            else if (kind === "plot") { etcSetMapPrefAndEnable("plot", mapId == null ? 2 : mapId); pi.eui(); }
+            else if (kind === "troll") { etcSetMapPrefAndEnable("troll", mapId == null ? 2 : mapId); window.__ETC_FORCE_TROLL_MAP__ = mapId == null ? 2 : Number(mapId); pi.wfm(); }
+            else if (kind === "puppet") { etcSetMapPrefAndEnable("puppet", mapId == null ? 1 : mapId); window.__ETC_FORCE_PUPPET_MAP__ = mapId == null ? 1 : Number(mapId); pi.lnl(); }
+            else if (kind === "nightmare") { etcSetMapPrefAndEnable("night", mapId == null ? 0 : mapId); pi.ogo(); }
+            else if (kind === "compound") {
+                // 原版 wtx() 有 18:00-22:00 时段检查；这里按原版同一入口直接进入（s.mode=Compound + wfp）
+                try { s.mode = i.Compound; pi.wfp(i.Compound); } catch (eComp) { pi.wtx(); }
+            }
+            else if (kind === "cannodie") { pi.txl(); }
+            else if (kind === "coop") { if (typeof coopOpen === "function") coopOpen(); }
+            console.log("ETC launch mode " + kind + (mapId != null ? " map=" + mapId : ""));
+            return true;
+        } catch (e) {
+            try { h.instance && h.instance.mox && h.instance.mox(h.instance.mok, "模式启动失败：" + (e && e.message ? e.message : e)); } catch (e2) {}
+            console.warn("ETC launch mode failed", e);
+            return false;
+        }
+    }
+    function installEtcModeMapFix() {
+        try {
+            if (typeof ql !== "undefined" && ql.prototype && typeof ql.prototype.jug === "function" && !ql.prototype.__etcJugWrapped) {
+                var origJug = ql.prototype.jug;
+                ql.prototype.jug = function (t) {
+                    try {
+                        var mpJ = window.__ETC_MAP_PREFS__;
+                        var forcedT = window.__ETC_FORCE_TROLL_MAP__; window.__ETC_FORCE_TROLL_MAP__ = null;
+                        var chosenT = (forcedT === 21 || forcedT === 2) ? forcedT : (Number(t) === 1 ? 21 : 2);
+                        if (mpJ) { mpJ.enabled = true; mpJ.troll = chosenT; saveMapPrefs(); }
+                    } catch (eJ) {}
+                    try { s.mode = i.Troll; return this.wfp(); } catch (eJ2) { return origJug.apply(this, arguments); }
+                };
+                ql.prototype.__etcJugWrapped = true;
+            }
+        } catch (e) {}
+        try {
+            if (typeof $n !== "undefined" && $n.prototype && typeof $n.prototype.xcq === "function" && !$n.prototype.__etcXcqWrapped) {
+                var origXcq = $n.prototype.xcq;
+                $n.prototype.xcq = function (t) {
+                    try {
+                        var mpP = window.__ETC_MAP_PREFS__;
+                        var forcedP = window.__ETC_FORCE_PUPPET_MAP__; window.__ETC_FORCE_PUPPET_MAP__ = null;
+                        var chosenP = (forcedP === 20 || forcedP === 1) ? forcedP : (Number(t) === 2 ? 20 : 1);
+                        if (mpP) { mpP.enabled = true; mpP.puppet = chosenP; saveMapPrefs(); }
+                    } catch (eP2) {}
+                    return origXcq.call(this, 0);
+                };
+                $n.prototype.__etcXcqWrapped = true;
+            }
+        } catch (e3) {}
+    }
+    window.__ETC_MODE_MAP_FIX__ = installEtcModeMapFix;
+    window.__ETC_LAUNCH_MODE__ = etcLaunchMode;
     function forceShowAllModes(ui) {
         etcUnlockAllModesSave();
         if (!ui) return;
@@ -48674,7 +49006,7 @@ window.__ETC_BOOT__ = function () {
                 rewardName = etcBuildingName(buildKey);
             }
             var beforeBuilt = etcCountAllBuilt(bm);
-            var mapApi = bm._map || null;
+            var mapApi = etcResolveMapApi();
             if (!mapApi || typeof mapApi.jty !== "function") { etcEtToast("当前版本建造接口不可用，请反馈日志"); return; }
             try {
                 window.__ETC_ET_UNLIMIT__ = true;
@@ -49061,7 +49393,170 @@ window.__ETC_BOOT__ = function () {
         },
         enterRoom: function (i) { try { var bm = getMatchCtx().bm; var ic = etcGetGameMap() && etcGetGameMap().nsd && etcGetGameMap().nsd.yuf; var beds = (bm.fex.bed.cnl || []).filter(function (b) { return b.umd && !b.isOpen && !(b.hxh && b.hxh.evy); }); var b = beds[i || 0]; if (!b) return "no bed"; if (ic && typeof ic.jwa === "function") ic.jwa(b); else return "no jwa"; return { x: b.x, y: b.y, vuh: b.hxh && b.hxh.vuh }; } catch (e) { return String(e); } },
         startNormal: function () { try { s.mode = i.Normal; h.instance.mox(h.instance.zwm, 0); h.instance.mox(h.instance.khd); return true; } catch (e) { return String(e); } },
-        set: function (id, v) { return applyRawValue(id, v); },
+        boxAudit: function () {
+            var out = { total: 0, items: [] };
+            try {
+                var ctx = getMatchCtx(); var bm = ctx.bm;
+                var defs = getBoxItemDefs(); out.total = defs.length;
+                for (var di = 1; di < defs.length; di++) {
+                    var k = defs[di][0], base = String(k).split("_")[0];
+                    var iy = null; try { iy = (typeof ba !== "undefined" && ba && ba.iyn) ? ba.iyn[base] : "no-ba"; } catch (eI) { iy = "err"; }
+                    out.items.push({ k: k, n: defs[di][1], fex: !!(bm && bm.fex && bm.fex[base]), iyn: iy });
+                }
+                out.bmKeys = bm ? Object.keys(bm).slice(0, 90) : null;
+                out.fexKeys = bm && bm.fex ? Object.keys(bm.fex) : null;
+                try { out.iynKeys = (typeof ba !== "undefined" && ba && ba.iyn) ? Object.keys(ba.iyn) : null; } catch (e2) {}
+            } catch (e) { out.err = String(e); }
+            return out;
+        },
+        roomInfo: function () {
+            var out = {};
+            try {
+                var ctx = getMatchCtx(), bm = ctx.bm;
+                var rm = bm.agq(ctx.wid);
+                out.roomKeys = rm ? Object.keys(rm).slice(0, 120) : null;
+                out.rmProto = rm ? Object.getOwnPropertyNames(Object.getPrototypeOf(rm)).slice(0, 80) : null;
+                var p = getPlayerEntity(); out.player = p ? { x: Math.round(p.x), y: Math.round(p.y), bed: p.bed ? [p.bed.x, p.bed.y] : null } : null;
+                var blocks = rm && (rm.block || rm.blocks || rm.gab);
+                out.blocksType = blocks ? (blocks.constructor && blocks.constructor.name) + ':' + (blocks.length || 0) : null;
+                if (blocks && blocks.length) out.blocks = blocks.slice(0, 40).map(function (b) { return { x: b.x, y: b.y, name: b.name, umd: b.umd, pos: b.pos ? [b.pos.x, b.pos.y] : null }; });
+            } catch (e) { out.err = String(e); }
+            return out;
+        },
+        buildItem: function (key, gx0, gy0) {
+            try {
+                var ctx = getMatchCtx(); if (!ctx.inMatch) return "not in match";
+                var bm = ctx.bm, gm = etcResolveMapApi();
+                if (!gm || typeof gm.jty !== "function") return "no map api keys=" + (gm ? Object.keys(gm).slice(0,30).join(",") : "null");
+                var b = { cell: Number(gm.cyg) || 90, cols: Number(gm.bhw) || (gm.nio && gm.nio.bhw) || 0, rows: Number(gm.cnk) || (gm.nio && gm.nio.ajn) || 0, nio: gm.nio, gm: gm };
+                if (!b.rows || !b.cols) return "no map bounds " + JSON.stringify({cols:b.cols,rows:b.rows});
+                var bed = bm.fex && bm.fex.bed && bm.fex.bed.ume ? bm.fex.bed.ume(ctx.wid) : null;
+                var cell = b.cell;
+                var bgx = bed ? Math.floor(bed.cms.x / cell) : (gx0 !== undefined ? gx0 : 11);
+                var bgy = bed ? Math.floor(bed.cms.y / cell) : (gy0 !== undefined ? gy0 : 10);
+                var base = String(key).split("_")[0];
+                function countPlaced() {
+                    try {
+                        if (bm.fex[base] && bm.fex[base].cnl) { var n = 0; for (var i = 0; i < bm.fex[base].cnl.length; i++) if (bm.fex[base].cnl[i].umd) n++; return n; }
+                        var rm = bm.agq(ctx.wid); if (rm && rm.oql && rm.oql[base]) return rm.oql[base].length;
+                    } catch (eC) {}
+                    return -1;
+                }
+                var before = countPlaced();
+                var tried = [];
+                for (var rad = 1; rad <= 6; rad++) {
+                    for (var dy = -rad; dy <= rad; dy++) for (var dx = -rad; dx <= rad; dx++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+                        var gx = bgx + dx, gy = bgy + dy;
+                        if (gx < 1 || gy < 1 || gx >= b.cols - 1 || gy >= b.rows - 1) continue;
+                        if (typeof etcIsFloorCell === "function" && !etcIsFloorCell(b, gx, gy)) continue;
+                        var occ = false;
+                        try { occ = !!h.instance.fbv(h.instance.pmn, gx, gy); } catch (eO) {}
+                        if (occ) continue;
+                        tried.push(gx + "," + gy);
+                        try { gm.jty(gy, gx, key); } catch (eJ) { return "jty error: " + String(eJ); }
+                        var after = countPlaced();
+                        if (after > before || (before < 0 && after >= 0)) return { ok: true, key: key, gx: gx, gy: gy, before: before, after: after, bedGrid: [bgx, bgy] };
+                        if (after !== before) return { ok: false, key: key, gx: gx, gy: gy, before: before, after: after, why: "count changed" };
+                    }
+                }
+                return { ok: false, key: key, tried: tried.slice(0, 20), before: before, bedGrid: [bgx, bgy] };
+            } catch (e) { return "buildItem error: " + String(e); }
+        },
+        inspectBase: function (base) {
+            var out = [];
+            try {
+                var ctx = getMatchCtx(), bm = ctx.bm, arr = bm && bm.fex && bm.fex[base] && bm.fex[base].cnl;
+                if (!arr) return "no fex " + base;
+                for (var i = 0; i < arr.length; i++) {
+                    var t = arr[i]; if (!t || !t.umd) continue;
+                    var o = { level: t.level, x: t.x, y: t.y, name: t.name, vuh: t.vuh, cmsSkin: t.cms && t.cms.skin, cmsChildren: t.cms ? t.cms.numChildren : -1, cmsVisible: t.cms ? t.cms.visible : null, cmsPos: t.cms ? [Math.round(t.cms.x), Math.round(t.cms.y)] : null, keys: Object.keys(t).slice(0, 60) };
+                    try { o.yxc = t.yxc; o.rtx = t.rtx; } catch (e1) {}
+                    try { if (t.gZ) o.gZ = t.gZ.map(function (g) { return { skin: g.skin, visible: g.visible, children: g.numChildren, cu: g.numChildren ? { w: g.getChildAt(0).width, h: g.getChildAt(0).height, skin: g.getChildAt(0).skin, n: g.getChildAt(0).numChildren } : null }; }); } catch (e2) {}
+                    try { if (t.kvo) o.kvo = { w: t.kvo.width, h: t.kvo.height, skin: t.kvo.skin, children: t.kvo.numChildren, visible: t.kvo.visible }; } catch (e3) {}
+                    out.push(o);
+                }
+            } catch (e) { return String(e); }
+            return out;
+        },
+        gotoBed: function () {
+            try {
+                var ctx = getMatchCtx(), p = getPlayerEntity(), bed = ctx.bm.fex.bed.ume(ctx.wid);
+                if (!p || !bed) return "no p/bed";
+                var sp = etcControlledSprite(p);
+                if (sp) { sp.x = bed.cms.x; sp.y = bed.cms.y; }
+                p.x = bed.cms.x; p.y = bed.cms.y;
+                try { if (typeof _t !== "undefined" && _t && _t.lxq !== undefined) {} } catch (e0) {}
+                return { x: bed.cms.x, y: bed.cms.y, hadSprite: !!sp };
+            } catch (e) { return String(e); }
+        },
+        mapInfo: function () {
+            try { var gm = etcResolveMapApi(); return { idx: gm && gm._index, keys: gm ? Object.keys(gm).slice(0, 40) : null, troll: window.__ETC_MAP_PREFS__ && window.__ETC_MAP_PREFS__.troll, puppet: window.__ETC_MAP_PREFS__ && window.__ETC_MAP_PREFS__.puppet, en: window.__ETC_MAP_PREFS__ && window.__ETC_MAP_PREFS__.enabled }; } catch (e) { return String(e); }
+        },
+        cfgTest: function (base, lv) {
+            try {
+                var c = fs.instance.cms;
+                var out = { cls: c && c.constructor && c.constructor.name, hasYdi: typeof (c && c.ydi), wrapped: !!(c && c.__etcYdiWrapped), ownNames: c ? Object.keys(c).slice(0, 30) : null };
+                try { out.ydiGatling1 = !!(c.ydi("gatling", 1)); } catch (e1) { out.e1 = String(e1); }
+                try { out.izoGatlingLen = c.izo && c.izo.gatling ? c.izo.gatling.length : -1; out.iizGatling = !!(c.iiz && c.iiz.gatling); out.btoKeys = c.bto ? Object.keys(c.bto) : null; } catch (e2) { out.e2 = String(e2); }
+                try { out.mode = s.mode; out.pad = h.instance.fbv(h.instance.pad); out.kim = h.instance.fbv(h.instance.kim); } catch (e3) {}
+                return out;
+            } catch (e) { return String(e); }
+        },
+        meowAudit: function () {
+            try {
+                var gm = etcResolveMapApi();
+                var ck = (gm && gm.ckj) || [];
+                return { n: ck.length, keys: ck.slice(0, 120) };
+            } catch (e) { return String(e); }
+        },
+        meowProbe: function (key, showUI) {
+            try {
+                var gm = etcResolveMapApi(), ctx = getMatchCtx();
+                if (!gm || typeof gm.lky !== "function") return "no map lky";
+                var bed = ctx.bm.fex.bed.ume(ctx.wid);
+                if (!bed) return "no bed (call enterRoom first)";
+                var gx = Math.floor(bed.cms.x / 90), gy = Math.floor(bed.cms.y / 90);
+                var target = { gx: gx + 1, gy: gy };
+                try {
+                    var cols = Number(gm.bhw) || 20, rows = Number(gm.cnk) || 20;
+                    var bnd = { cell: 90, cols: cols, rows: rows, nio: gm.nio, gm: gm };
+                    var found = null;
+                    for (var rad = 1; rad <= 6 && !found; rad++) {
+                        for (var dy = -rad; dy <= rad && !found; dy++) for (var dx = -rad; dx <= rad && !found; dx++) {
+                            if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+                            var tx = gx + dx, ty = gy + dy;
+                            if (tx < 1 || ty < 1 || tx >= cols - 1 || ty >= rows - 1) continue;
+                            if (typeof etcIsFloorCell === "function" && !etcIsFloorCell(bnd, tx, ty)) continue;
+                            var occ = false; try { occ = !!h.instance.fbv(h.instance.pmn, tx, ty); } catch (eO) {}
+                            if (!occ) { found = { gx: tx, gy: ty }; break; }
+                        }
+                    }
+                    if (found) target = found;
+                } catch (eScan) {}
+                var oldOpen = window.__ETC_OPEN_DICE_CHOOSER__, cap = null;
+                if (!showUI) window.__ETC_OPEN_DICE_CHOOSER__ = function (cb, opts) { cap = { cb: cb, opts: opts }; };
+                try { window.__ETC_MEOW_SELF_PICK__(target.gy, target.gx, gm); }
+                finally { window.__ETC_OPEN_DICE_CHOOSER__ = oldOpen; }
+                if (showUI) return { shown: true, oldCkj: gm.ckj ? gm.ckj.length : -1 };
+                var res = { count: cap ? cap.opts.items.length : -1, gatlings: [], hasGatling1: false, oldCkj: gm.ckj ? gm.ckj.length : -1 };
+                if (cap) {
+                    for (var i = 0; i < cap.opts.items.length; i++) { var k = String(cap.opts.items[i][0]); if (/^gatling_/.test(k)) res.gatlings.push(k); if (k === "gatling_1") res.hasGatling1 = true; }
+                    if (key && key !== "random") { try { cap.cb(key); res.placed = true; } catch (eP) { res.placed = String(eP); } }
+                }
+                return res;
+            } catch (e) { return String(e); }
+        },
+        removeBase: function (base) {
+            try {
+                var ctx = getMatchCtx(), bm = ctx.bm, b = etcMapBounds(), cell = (b && b.cell) || 45;
+                var arr = bm.fex && bm.fex[base] && bm.fex[base].cnl;
+                if (!arr) return "no fex " + base;
+                var n = 0;
+                for (var i = arr.length - 1; i >= 0; i--) { var t = arr[i]; if (t && t.umd) { try { bm.fex[base].rmh(t); } catch (eR) {} n++; } }
+                return { removed: n };
+            } catch (e) { return String(e); }
+        },
         mystery: function (n) { return quickSetMysteryKeys(n); },
         clearMysteryDark: function () { try { if (typeof _t !== "undefined" && _t && _t.wrl && _t.wrl.length && typeof _t.ocf === "function") _t.ocf(); } catch (e) {} return true; },
         seedBlackMarket: function (all) { seedBlackMarket(all !== false); return true; },
@@ -49218,6 +49713,9 @@ window.__ETC_BOOT__ = function () {
             try { if (window.__ETC_BM__ && window.__ETC_BM__.enabled) forceBlackMarketOpen(); } catch (eBmTick) {}
             try { installLocalRankHook(); } catch (eRk) {}
             try { if (typeof Pi !== 'undefined' && Pi.prototype && !Pi.prototype.__etcShowModesWrapped) installShowAllModesHook(); } catch (eSm) {}
+            try { ensurePlotItemConfigFix(); } catch (eCfgFix) {}
+            try { installGatlingDisplayFix(); } catch (eGtFix) {}
+            try { installEtcModeMapFix(); } catch (eModeFix) {}
             try { if (showAllModesEnabled()) { if (!lastMainPi && typeof Pi !== 'undefined' && Pi.instance) lastMainPi = Pi.instance; forceShowAllModes(lastMainPi); } } catch (eSmRe) {}
             try { if (!window.__ETC_TROLLBOX_HOOKED__) installTrollBoxInfHook(); } catch (eTbH) {}
             try { ensureDiceClickBinding(); } catch (eDc) {}
@@ -49229,6 +49727,7 @@ window.__ETC_BOOT__ = function () {
             try { autoCheckUpdateTick(); } catch (eUpd) {}
             if (overlay && (Laya.stage.width !== overlay.width || Laya.stage.height !== overlay.height)) layoutOverlay();
             try { applyProdAuto(); } catch (eProd) {}
+            try { applyTurretDmgAuto(); } catch (eTdAuto) {}
             try { updateInGameBar(); } catch (eBar2) {}
             try { syncActiveAccount(); } catch (eAcc) {}
         }
