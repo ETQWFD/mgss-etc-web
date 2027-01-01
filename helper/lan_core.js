@@ -78,6 +78,31 @@ function makeDefaultName(prefix) {
   return (prefix || '玩家') + String(1000 + Math.floor(Math.random() * 9000)).slice(-3);
 }
 
+function sanitizeMemberName(raw, fallback) {
+  let n = String(raw == null ? '' : raw).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (n.length > 10) n = n.slice(0, 10);
+  if (!n) n = fallback || makeDefaultName('玩家');
+  return n;
+}
+
+// v43: 同房间昵称必须唯一，避免两台手机默认昵称相同/克隆安装后聊天与送礼都显示同一个名字。
+function uniqueMemberName(base, members, excludeId) {
+  const clean = sanitizeMemberName(base, '玩家');
+  const used = new Set();
+  for (const m of (members || [])) {
+    if (!m || (excludeId && m.id === excludeId)) continue;
+    used.add(String(m.name || '').toLowerCase());
+  }
+  if (!used.has(clean.toLowerCase())) return clean;
+  for (let i = 2; i < 100; i++) {
+    const suffix = '·' + i;
+    const head = clean.slice(0, Math.max(1, 10 - suffix.length));
+    const cand = head + suffix;
+    if (!used.has(cand.toLowerCase())) return cand;
+  }
+  return clean.slice(0, 7) + '·' + String(Date.now() % 1000);
+}
+
 function startLanCore(optsIn) {
   const opts = Object.assign({
     ctrlPort: Number(process.env.ETC_LAN_CTRL_PORT || 45911),
@@ -319,13 +344,14 @@ function startLanCore(optsIn) {
               return;
             }
             const id = 'p' + (S.nextClientId++);
-            const name = String(msg.name || ('玩家' + id)).slice(0, 16);
+            const wantedName = sanitizeMemberName(msg.name, '玩家' + String(id).replace('p', ''));
+            const name = uniqueMemberName(wantedName, S.members, null);
             client = { id: id, name: name, socket: sock };
             S.tcpClients.set(id, client);
             const member = { id: id, name: name, host: false, ready: false, slot: S.members.length };
             S.members.push(member);
-            log('client joined', id, name);
-            sendLine(sock, { type: 'welcome', id: id, room: roomSnapshot(), serverTime: nowMs() });
+            log('client joined', id, name, wantedName !== name ? ('(dedupe from ' + wantedName + ')') : '');
+            sendLine(sock, { type: 'welcome', id: id, name: name, renamed: wantedName !== name, wantedName: wantedName, room: roomSnapshot(), serverTime: nowMs() });
             broadcastRoom();
           }
           continue;
@@ -354,9 +380,14 @@ function startLanCore(optsIn) {
             cleanup();
           }
         } else if (msg.type === 'rename') {
-          const nn = String(msg.name || '').replace(/\s+/g, '').slice(0, 10);
+          const want = sanitizeMemberName(msg.name, '');
           const mm = S.members.find(function (x) { return x.id === client.id; });
-          if (mm && nn) { mm.name = nn; client.name = nn; broadcastRoom(); }
+          if (mm && want) {
+            const nn = uniqueMemberName(want, S.members, client.id);
+            mm.name = nn; client.name = nn;
+            sendLine(sock, { type: 'evt', kind: 'renamed', data: { id: client.id, name: nn, wanted: want, changed: nn !== want } });
+            broadcastRoom();
+          }
         } else if (msg.type === 'ping') {
           sendLine(sock, { type: 'pong', t: msg.t });
         }
@@ -461,14 +492,29 @@ function startLanCore(optsIn) {
       const d = payload.data || {};
       const mm = S.members.find(function (x) { return x.id === fromId; });
       const ev = { type: 'evt', from: fromId, kind: 'giftReq', data: {
-        from: fromId, fromName: mm ? mm.name : String(d.fromName || ''), to: String(d.to || ''), amount: Math.floor(Number(d.amount) || 0), unit: String(d.unit || 'gold1')
+        from: fromId, fromName: mm ? mm.name : String(d.fromName || ''), to: String(d.to || ''), amount: Math.floor(Number(d.amount) || 0),
+        unit: String(d.unit || 'gold1'), txid: String(d.txid || '')
       } };
       pushSse(ev);
       broadcastTcp(ev);
     } else if (kind === 'giftDone') {
       const d = payload.data || {};
       const ev = { type: 'evt', from: fromId, kind: 'giftDone', data: {
-        from: String(d.from || ''), to: String(d.to || ''), amount: Math.floor(Number(d.amount) || 0), fromName: String(d.fromName || ''), toName: String(d.toName || ''), ok: !!d.ok, msg: String(d.msg || ''), unit: String(d.unit || 'gold1')
+        from: String(d.from || ''), to: String(d.to || ''), amount: Math.floor(Number(d.amount) || 0), fromName: String(d.fromName || ''), toName: String(d.toName || ''),
+        ok: !!d.ok, msg: String(d.msg || ''), unit: String(d.unit || 'gold1'), txid: String(d.txid || '')
+      } };
+      pushSse(ev);
+      broadcastTcp(ev);
+    } else if (kind === 'voice') {
+      const d = payload.data || {};
+      const pcm = String(d.pcm || '');
+      if (!pcm || pcm.length > 16000) return; // 约 150ms 16k/16bit 单声道上限，防止超大包卡住内核
+      let fromName = '';
+      const mv = S.members.find(function (x) { return x.id === fromId; });
+      if (mv) fromName = mv.name;
+      if (!fromName) fromName = (fromId === S.hostId) ? (S.hostName || '房主') : fromId;
+      const ev = { type: 'evt', from: fromId, kind: 'voice', data: {
+        id: fromId, name: fromName, seq: Math.floor(Number(d.seq) || 0), sr: Math.floor(Number(d.sr) || 16000), pcm: pcm, ts: nowMs()
       } };
       pushSse(ev);
       broadcastTcp(ev);
@@ -521,7 +567,7 @@ function startLanCore(optsIn) {
     S.code = makeCode();
     S.myId = 'host';
     S.hostId = 'host';
-    S.myName = String(name || makeDefaultName('房主')).slice(0, 16);
+    S.myName = sanitizeMemberName(name, makeDefaultName('房主'));
     S.hostName = S.myName;
     S.members = [{ id: 'host', name: S.myName, host: true, ready: true, slot: 0 }];
     S.leaveReqs = {};
@@ -863,6 +909,10 @@ function startLanCore(optsIn) {
         if (msg.type === 'welcome') {
           S.myId = msg.id || '';
           S.members = (msg.room && msg.room.members) || [];
+          {
+            const meW = S.members.find(function (x) { return x.id === S.myId; });
+            S.myName = msg.name || (meW && meW.name) || S.myName;
+          }
           S.start = (msg.room && msg.room.start) || null;
           S.phase = (msg.room && msg.room.phase) || 'lobby';
           S.code = (msg.room && msg.room.code) || S.code;
@@ -879,6 +929,8 @@ function startLanCore(optsIn) {
             S.code = msg.room.code || S.code;
             S.hostName = msg.room.hostName || S.hostName;
             S.start = msg.room.start || S.start;
+            const meC = S.members.find(function (x) { return x.id === S.myId; });
+            if (meC && meC.name) S.myName = meC.name;
           }
           pushSse({ type: 'roomState', room: roomSnapshot() });
         } else if (msg.type === 'start') {
@@ -1030,11 +1082,12 @@ function startLanCore(optsIn) {
       const nn = String(body.name || '').replace(/\s+/g, '').slice(0, 10);
       if (!nn) return respondJson(res, 200, { ok: false, error: '昵称不能为空' });
       if (S.mode === 'host') {
-        S.myName = nn; S.hostName = nn;
+        const hn = uniqueMemberName(nn, S.members, 'host');
+        S.myName = hn; S.hostName = hn;
         const hm = S.members.find(function (m) { return m.id === 'host'; });
-        if (hm) hm.name = nn;
+        if (hm) hm.name = hn;
         broadcastRoom();
-        return respondJson(res, 200, { ok: true, room: roomSnapshot() });
+        return respondJson(res, 200, { ok: true, room: roomSnapshot(), name: hn, renamed: hn !== nn });
       }
       if (S.mode === 'client') {
         S.myName = nn;
@@ -1058,6 +1111,18 @@ function startLanCore(optsIn) {
     if (cmd === 'lobby') {
       const r = returnToLobby();
       return respondJson(res, 200, r);
+    }
+    if (cmd === 'batch') {
+      const items = Array.isArray(body.items) ? body.items : [];
+      let n = 0;
+      for (let bi = 0; bi < items.length; bi++) {
+        const item = items[bi];
+        if (!item || (item.cmd !== 'signal' && !item.kind)) continue;
+        const payload = item.payload || item.data || item;
+        if (S.mode === 'host') { handleSignal('host', payload); n++; }
+        else if (S.mode === 'client') { if (clientSend({ type: 'signal', payload: payload })) n++; }
+      }
+      return respondJson(res, 200, { ok: true, count: n });
     }
     if (cmd === 'signal') {
       const payload = body.payload || body.data || null;
@@ -1147,7 +1212,7 @@ function startLanCore(optsIn) {
       }
       if (req.method === 'POST' && u.pathname === '/api/cmd') {
         let bodyRaw = '';
-        req.on('data', function (d) { bodyRaw += d.toString('utf8'); if (bodyRaw.length > 200000) req.destroy(); });
+        req.on('data', function (d) { bodyRaw += d.toString('utf8'); if (bodyRaw.length > 600000) req.destroy(); });
         req.on('end', function () {
           const body = safeJsonParse(bodyRaw, {});
           try { handleCmd(body, res); } catch (e) { respondJson(res, 500, { ok: false, error: String(e && e.message ? e.message : e) }); }
