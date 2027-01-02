@@ -41379,7 +41379,7 @@ window.__ETC_BOOT__ = function () {
         var logoDot = new Laya.Sprite(); logoDot.pos(20, 18); logoDot.size(10, 10); logoDot.mouseEnabled = false;
         logoDot.graphics.drawCircle(5, 5, 5, C.accent); panel.addChild(logoDot);
         txt(panel, "ETC 游戏修改器", 36, 8, 240, 34, 25, "#f3f8ff", "left", true);
-        txt(panel, "v43", 218, 12, 44, 28, 15, C.gold, "left", true);
+        txt(panel, "v44", 218, 12, 44, 28, 15, C.gold, "left", true);
         var panelSub = txt(panel, "猛鬼宿舍 17.2.1 · 修改人 ETC · 开发者 2416444244@qq.com", 36, 38, 404, 20, 11, C.muted, "left", false);
         showModesTopBtn = mkBtn(panel, 452, 14, 140, 38, "显示全模式", "#1f3a2e", "#3f8a68", "#bfffe3", 14, function () { toggleShowAllModes(); });
         showModesTopBtn.name = "etc_btn_show_modes_top";
@@ -45692,8 +45692,9 @@ window.__ETC_BOOT__ = function () {
     var lanNet = { sigQ: [], sigBusy: false, inited: false, mode: "none", bridge: null, es: null, nativeCursor: 0, pollTimer: null, hosts: [], discovering: false, joining: false, busy: false,
         pending: {}, cmdSeq: 0, lastStatusAt: 0, lastStatusText: "", pullErrors: 0, pullErrLogged: 0, diag: "" };
     var lanLastRoom = null, lanLastSnapshot = null, lanStartInfo = null, lanActiveMatch = false, lanMatchActive = false, lanHandledStartSeq = 0, lanNetDisconnected = false, lanWebEvents = [];
-    var lanFlow = { active: false, startSeq: 0, info: null, myId: "", myVuh: -1, humans: [], remotes: [], localEnt: null, setupDone: false, timer: 0, tick: 0, clickedStart: false, clickedReady: false, startedAt: 0, pendingSnap: null, lastSnapshotSeq: -1, applyCount: 0, worldSendCount: 0, isClient: false,
-        alivePrev: {}, deadHumans: {}, elimDone: {}, elimFeed: [], elimBanner: null, elimBannerUntil: 0,
+    var lanFlow = { active: false, startSeq: 0, info: null, myId: "", myVuh: -1, mySlot: -1, humans: [], remotes: [], localEnt: null, setupDone: false, timer: 0, tick: 0, clickedStart: false, clickedReady: false, startedAt: 0, pendingSnap: null, lastSnapshotSeq: -1, applyCount: 0, worldSendCount: 0, isClient: false,
+        spawn: { x: 2025, y: 1935 }, mapReady: false, mapMismatch: 0, mapSent: false, serverMap: null, localClaimed: null, claimAcked: false, roomClaimSentAt: 0, enteredVuh: -1,
+        alivePrev: {}, deadHumans: {}, deadHumanIds: {}, elimDone: {}, elimFeed: [], elimBanner: null, elimBannerUntil: 0,
         walletRev: 0, lastSentGold: { g1: -1, g2: -1 }, remoteWalletRev: {}, pendingGifts: {}, giftResults: {}, giftSeen: {}, nameAdopted: "" };
     var lanNickBtn = null, lanNickSaving = false;
     var lanChatLog = [], lanSideLayer = null, lanSideMode = "", lanGiftTo = "", lanGiftAmount = 500, lanGiftUnit = "gold1", lanChatOpen = false, lanSideStatus = "";
@@ -45920,12 +45921,115 @@ window.__ETC_BOOT__ = function () {
         return null;
     }
     function lanHumanByVuh(vuh) {
-        try { for (var i = 0; i < (lanFlow.humans || []).length; i++) if (lanFlow.humans[i] && Number(lanFlow.humans[i].vuh) === Number(vuh)) return lanFlow.humans[i]; } catch (e1) {}
+        try { if (!(Number(vuh) >= 0)) return null; for (var i = 0; i < (lanFlow.humans || []).length; i++) if (lanFlow.humans[i] && Number(lanFlow.humans[i].vuh) === Number(vuh)) return lanFlow.humans[i]; } catch (e1) {}
         return null;
+    }
+    function lanHumanBySlot(slot) {
+        try { for (var i = 0; i < (lanFlow.humans || []).length; i++) if (lanFlow.humans[i] && Number(lanFlow.humans[i].slot) === Number(slot)) return lanFlow.humans[i]; } catch (e1) {}
+        return null;
+    }
+    function lanIsHumanDead(h) {
+        if (!h) return true;
+        if (h.alive === false) return true;
+        try { if (lanFlow.deadHumanIds && lanFlow.deadHumanIds[h.id]) return true; } catch (e0) {}
+        try { if (Number(h.vuh) >= 0 && lanFlow.deadHumans && lanFlow.deadHumans[Number(h.vuh)]) return true; } catch (e1) {}
+        try { var ent = lanEntityForHuman(h); if (ent && ent.csq) return true; } catch (e2) {}
+        return false;
     }
     function lanHumanRole(h) {
         if (!h) return "真人";
-        return h.id === "host" ? "房主" : ("队员" + (Number(h.vuh) >= 0 ? Number(h.vuh) : ""));
+        if (h.id === "host") return "房主";
+        var sn = (typeof h.slot === "number" && h.slot >= 0) ? h.slot : (Number(h.vuh) >= 0 ? Number(h.vuh) : 1);
+        return "队员" + sn;
+    }
+    // v44: 所有真人从地图中央集合点出生，按 slot 左右错开约半个身位，彼此可见后一起自由移动选房
+    function lanSpawnForHuman(h) {
+        var sp = lanFlow.spawn || { x: 2025, y: 1935 };
+        var hs = lanFlow.humans || [];
+        var idx = -1;
+        for (var i = 0; i < hs.length; i++) if (h && hs[i] && hs[i].id === h.id) { idx = i; break; }
+        if (idx < 0) idx = (h && typeof h.slot === "number" && h.slot >= 0) ? h.slot : 0;
+        var n = hs.length || 1;
+        var ox = Math.round((idx - (n - 1) / 2) * 48);
+        var oy = (idx % 2) * 14;
+        return { x: Math.round(sp.x) + ox, y: Math.round(sp.y) + oy };
+    }
+    function lanClearMoveHistory(p) {
+        try {
+            if (p && p.player) { delete p.player.__etcLastOk; p.player.__etcLastOk = { x: p.x, y: p.y, ref: etcMapBounds().nio, cols: etcMapBounds().cols, rows: etcMapBounds().rows }; }
+            if (p) delete p.__etcLastOk;
+        } catch (e0) {}
+    }
+    function lanMapHash(rooms) {
+        try {
+            var str = "";
+            for (var i = 0; i < rooms.length; i++) str += rooms[i].vuh + ":" + rooms[i].bed.x + "," + rooms[i].bed.y + ":" + rooms[i].door.x + "," + rooms[i].door.y + "|";
+            var hsh = 2166136261;
+            for (var j = 0; j < str.length; j++) { hsh ^= str.charCodeAt(j); hsh = Math.imul(hsh, 16777619) >>> 0; }
+            return (hsh >>> 0).toString(16);
+        } catch (e1) { return "0"; }
+    }
+    function lanBuildMapSpec() {
+        var q = lanGetBedsDoors();
+        var rooms = [];
+        for (var v = 0; v < 12; v++) {
+            var b = q.beds[v], d = q.doors[v];
+            if (!b || !d) continue;
+            rooms.push({ vuh: v, bed: { x: Math.round(b.x), y: Math.round(b.y) }, door: { x: Math.round(d.x), y: Math.round(d.y) } });
+        }
+        var sp = lanFlow.spawn || { x: 2025, y: 1935 };
+        if (!(Number(sp.x) > 200 && Number(sp.x) < 4000 && Number(sp.y) > 200 && Number(sp.y) < 4000)) sp = { x: 2025, y: 1935 };
+        return { id: "classic", seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0, spawn: { x: Math.round(sp.x), y: Math.round(sp.y) }, rooms: rooms, hash: lanMapHash(rooms) };
+    }
+    function lanHostPublishMap() {
+        try {
+            if (lanFlow.isClient || !lanMatchActive || lanFlow.mapSent) return;
+            var spec = lanBuildMapSpec();
+            if (!spec.rooms.length) return;
+            lanFlow.mapSent = true;
+            lanFlow.mapReady = true;
+            lanFlow.serverMap = spec;
+            lanSendSignal({ kind: "mapInit", data: spec });
+            try { console.log("ETC LAN host publish map rooms=" + spec.rooms.length + " spawn=" + spec.spawn.x + "," + spec.spawn.y + " hash=" + spec.hash); } catch (eLm) {}
+        } catch (e0) {}
+    }
+    function lanApplyServerMap(mp) {
+        try {
+            if (!mp || !Array.isArray(mp.rooms) || !mp.rooms.length) return false;
+            lanFlow.serverMap = mp;
+            lanFlow.mapReady = true;
+            if (mp.spawn && isFinite(Number(mp.spawn.x)) && isFinite(Number(mp.spawn.y)) && Number(mp.spawn.x) > 200 && Number(mp.spawn.x) < 4000 && Number(mp.spawn.y) > 200 && Number(mp.spawn.y) < 4000) lanFlow.spawn = { x: Math.round(Number(mp.spawn.x)), y: Math.round(Number(mp.spawn.y)) };
+            var q = lanGetBedsDoors();
+            var mismatch = 0;
+            for (var i = 0; i < mp.rooms.length; i++) {
+                var r = mp.rooms[i]; if (!r || !r.bed || !r.door) continue;
+                var b = q.beds[r.vuh], d = q.doors[r.vuh];
+                if (b && (Math.abs(Number(b.x) - Number(r.bed.x)) > 0.5 || Math.abs(Number(b.y) - Number(r.bed.y)) > 0.5)) {
+                    mismatch++;
+                    try { b.x = Number(r.bed.x); b.y = Number(r.bed.y); } catch (eB) {}
+                }
+                if (d && (Math.abs(Number(d.x) - Number(r.door.x)) > 0.5 || Math.abs(Number(d.y) - Number(r.door.y)) > 0.5)) {
+                    mismatch++;
+                    try { d.x = Number(r.door.x); d.y = Number(r.door.y); } catch (eD) {}
+                }
+            }
+            lanFlow.mapMismatch = mismatch;
+            // 还没选房的真人重新对齐到服务端地图集合点（确保两端中央出生点一致）
+            var me = lanFlow.myHuman, localEnt = lanFlow.localEnt || (window.__ETC_YA__ && window.__ETC_YA__.bcc && window.__ETC_YA__.bcc.player);
+            if (me && localEnt && !localEnt.bed && Number(me.vuh) < 0) {
+                var spMe = lanSpawnForHuman(me);
+                try { localEnt.x = spMe.x; localEnt.y = spMe.y; lanClearMoveHistory(localEnt); } catch (eLp) {}
+            }
+            for (var rIdx = 0; rIdx < (lanFlow.remotes || []).length; rIdx++) {
+                var rec = lanFlow.remotes[rIdx];
+                if (!rec || !rec.human || !rec.entity || rec.entity.bed || Number(rec.human.vuh) >= 0) continue;
+                var spR = lanSpawnForHuman(rec.human);
+                try { rec.entity.x = spR.x; rec.entity.y = spR.y; } catch (eRp) {}
+            }
+            try { console.log("ETC LAN map applied rooms=" + mp.rooms.length + " spawn=" + lanFlow.spawn.x + "," + lanFlow.spawn.y + " mismatchFixed=" + mismatch + " hash=" + (mp.hash || "")); } catch (eLm) {}
+            try { lanUpdateLabels(); } catch (eLu) {}
+            return true;
+        } catch (e0) { try { console.warn("ETC LAN apply map", e0); } catch (e1) {} return false; }
     }
     function lanHumanTag(h) {
         if (!h) return "真人";
@@ -45940,7 +46044,7 @@ window.__ETC_BOOT__ = function () {
         if (!h && lanLastRoom && Array.isArray(lanLastRoom.members)) {
             for (var i = 0; i < lanLastRoom.members.length; i++) {
                 var m = lanLastRoom.members[i];
-                if (m && m.id === id) { h = { id: m.id, name: m.name || name, vuh: m.slot }; break; }
+                if (m && m.id === id) { h = { id: m.id, name: m.name || name, slot: m.slot, vuh: -1 }; break; }
             }
         }
         if (h) return lanHumanTag(h);
@@ -46416,6 +46520,69 @@ window.__ETC_BOOT__ = function () {
             } else if (ev.kind === "chat") {
                 lanPushChat(ev.data);
                 if (ev.data) { try { showToast(lanRoleForIdName(ev.from, ev.data.name) + "：" + String(ev.data.text || "")); } catch (eCh) {} }
+            } else if (ev.kind === "mapInit") {
+                var mpEv = ev.data || {};
+                if (mpEv && Array.isArray(mpEv.rooms) && mpEv.rooms.length) {
+                    lanFlow.pendingMapInit = mpEv;
+                    if (mpEv.spawn && isFinite(Number(mpEv.spawn.x)) && isFinite(Number(mpEv.spawn.y))) {
+                        if (!lanMatchActive) lanFlow.spawn = { x: Math.round(Number(mpEv.spawn.x)), y: Math.round(Number(mpEv.spawn.y)) };
+                    }
+                    if (lanMatchActive) lanApplyServerMap(mpEv);
+                }
+            } else if (ev.kind === "roomClaimed") {
+                var cd = ev.data || {};
+                var cid = String(cd.id || "");
+                var cv = Math.floor(Number(cd.vuh));
+                if (cid && cv >= 0) {
+                    var ch = lanHumanById(cid);
+                    if (ch) {
+                        ch.vuh = cv;
+                        if (cid === lanFlow.myId) {
+                            lanFlow.myVuh = cv; lanFlow.claimAcked = true;
+                            if (lanFlow.localClaimed) lanFlow.localClaimed.vuh = cv;
+                        }
+                        for (var cri = 0; cri < (lanFlow.remotes || []).length; cri++) {
+                            var crec = lanFlow.remotes[cri];
+                            if (crec && crec.human && crec.human.id === cid) {
+                                crec.human.vuh = cv;
+                                if (crec.entity) { try { crec.entity.vuh = cv; crec.entity.tyd = cv; } catch (eCr) {} }
+                            }
+                        }
+                        if (!lanFlow.isClient) { try { lanHostHandleRoomClaimed(cid, cv); } catch (eCh) {} }
+                        try { lanUpdateLabels(); } catch (eCl) {}
+                    }
+                }
+            } else if (ev.kind === "roomClaimRejected") {
+                var rd = ev.data || {};
+                var rid = String(rd.id || "");
+                var rv = Math.floor(Number(rd.vuh));
+                var rh = lanHumanById(rid);
+                if (rh) rh.vuh = -1;
+                if (rid === lanFlow.myId) {
+                    var curClaimVuh = lanFlow.localClaimed ? Number(lanFlow.localClaimed.vuh) : -1;
+                    if (curClaimVuh === rv && rv >= 0) {
+                        lanForceWakeLocal(rd.error || "房间已被占用，请重新选择空房间");
+                    } else if (curClaimVuh < 0 && Number(lanFlow.myVuh) === rv && rv >= 0) {
+                        lanFlow.myVuh = -1; lanFlow.localClaimed = null; lanFlow.claimAcked = false;
+                        try { showToast(rd.error || "选房失败，请重新选择空房间"); } catch (eRjT) {}
+                    } else if (Number(lanFlow.myVuh) === rv && rv >= 0) {
+                        lanForceWakeLocal(rd.error || "房间已被占用，请重新选择空房间");
+                    }
+                } else {
+                    for (var rri = 0; rri < (lanFlow.remotes || []).length; rri++) {
+                        var rrec = lanFlow.remotes[rri];
+                        if (rrec && rrec.human && rrec.human.id === rid) {
+                            rrec.human.vuh = -1;
+                            if (rrec.entity) {
+                                try {
+                                    rrec.entity.bed = null; rrec.entity.vuh = -1; rrec.entity.tyd = -1;
+                                    if (rrec.entity.player) rrec.entity.player.visible = !rrec.entity.csq;
+                                } catch (eRr) {}
+                            }
+                        }
+                    }
+                }
+                try { lanUpdateLabels(); } catch (eRl) {}
             } else if (ev.kind === "giftReq") {
                 if (!lanFlow.isClient) { try { lanHostProcessGift(ev.data || {}); } catch (eGr) {} }
             } else if (ev.kind === "giftDone") {
@@ -46498,7 +46665,7 @@ window.__ETC_BOOT__ = function () {
         lanSubText.text = "内嵌 Node.js 内核 · 同一 Wi-Fi · PC/手机互通 · 最多 6 名真人 · 猎梦者固定 AI";
         var info = "• 真实局域网：房主内嵌 Node.js 服务端（TCP 45912 起，占用自动换端口），加入后 20Hz 快照实时同步\n" +
             "• 6 人上限：房主算 1 名真人，其他真人最多 5 名；未满槽位由 AI 补位\n" +
-            "• 开黑流程：成员点准备 → 房主点开始 → 跳过官方 AI 匹配动画，全员同步进入对局并分配不同房间\n" +
+            "• 开黑流程：成员点准备 → 房主点开始 → 跳过官方 AI 匹配动画，全员进入房主生成的同一张地图，在中央集合后自由走进空房间选房\n" +
             "• 真人玩家头顶显示『真人』标签，AI 没有标签；门、床、金币、猎梦者实时同步";
         var t = txt(lanBody, info, 24, 4, 592, 150, 14.5, "#cfe0f7", "left", false);
         t.wordWrap = true; t.leading = 5;
@@ -46711,7 +46878,7 @@ window.__ETC_BOOT__ = function () {
             } else {
                 var allR = lanAllReady(r);
                 mkGameBtn(lanBody, 24, ctrlY, 592, 64, allR ? "开始对局 · 全员同步进入" : "开始对局（等待全员准备）", "StartGameUI/select_0.png", 21, function () { lanStartMatch(); });
-                txt(lanBody, allR ? "全员已准备：点击后所有成员自动进入经典模式（各自分配不同房间）" : "还有真人未准备，成员点『准备』后房主才能开始", 24, ctrlY + 70, 592, 24, 14, allR ? C.green : C.gold, "center", true);
+                txt(lanBody, allR ? "全员已准备：点击后所有成员进入房主生成的同一张地图，在中央集合自由选房" : "还有真人未准备，成员点『准备』后房主才能开始", 24, ctrlY + 70, 592, 24, 14, allR ? C.green : C.gold, "center", true);
             }
             mkGameBtn(lanBody, 24, ctrlY + 104, 286, 50, "刷新大厅状态", "UI/btn_3.png", 16, function () { lanRefreshLobby(); });
             mkGameBtn(lanBody, 330, ctrlY + 104, 286, 50, "解散房间并退出", "UI/btn_3.png", 16, function () { lanLeave(); });
@@ -46739,10 +46906,10 @@ window.__ETC_BOOT__ = function () {
             }
         }
         var tipY = ctrlY + 164;
-        var tip = txt(lanBody, "• 同一 Wi-Fi：手机/电脑连同一个路由器即可互相联机，PC 与手机可混房开局。\n• 房主开始后所有成员自动进入经典模式，真人按房间席位各自进入房间；客户端由房主权威同步世界。\n• 真人头顶显示『昵称·房主/队员』，重名自动追加 ·2/·3 并分色；主菜单左上角可设置昵称。右上角『连麦』真实语音开麦+文字喊话，『送礼』由房主幂等结算。\n• 队员对局中退出需房主在『大厅』或对局顶部提示条里点『同意』；房主解散后全员自动退出。", 24, tipY, 592, 130, 12.5, "#8fa6c4", "left", false);
+        var tip = txt(lanBody, "• 同一 Wi-Fi：手机/电脑连同一个路由器即可互相联机，PC 与手机可混房开局。\n• 房主开始后全员进入同一张经典地图，在走廊中央集合后一起移动、自由走到空房间上床选房；地图与20Hz世界状态由房主权威同步。\n• 真人头顶显示『昵称·房主/队员』，重名自动追加 ·2/·3 并分色；主菜单左上角可设置昵称。右上角『连麦』真实语音开麦+文字喊话，『送礼』由房主幂等结算。\n• 队员对局中退出需房主在『大厅』或对局顶部提示条里点『同意』；房主解散后全员自动退出。", 24, tipY, 592, 130, 12.5, "#8fa6c4", "left", false);
         tip.wordWrap = true; tip.leading = 4;
         if (lanMsg) txt(lanBody, lanMsg, 24, tipY + 136, 592, 36, 13.5, lanMsgColor, "center", true);
-        txt(lanBody, "修改人：ETC · 内嵌 Node.js 内核 · 真实局域网联机 v43", 24, 972, 592, 22, 11.5, C.dim, "center", false);
+        txt(lanBody, "修改人：ETC · 内嵌 Node.js 内核 · 真实局域网联机 v44", 24, 972, 592, 22, 11.5, C.dim, "center", false);
     }
 
     // ---------------- 大厅操作 ----------------
@@ -47218,6 +47385,12 @@ window.__ETC_BOOT__ = function () {
         lanFlow.goAt = 0;
         lanFlow.isClient = false;
         lanFlow.myId = "";
+        lanFlow.myVuh = -1; lanFlow.mySlot = -1; lanFlow.myHuman = null;
+        lanFlow.spawn = (start.map && start.map.spawn && isFinite(Number(start.map.spawn.x)) && isFinite(Number(start.map.spawn.y))) ? { x: Math.round(Number(start.map.spawn.x)), y: Math.round(Number(start.map.spawn.y)) } : { x: 2025, y: 1935 };
+        lanFlow.serverMap = (start.map && Array.isArray(start.map.rooms) && start.map.rooms.length) ? start.map : null;
+        lanFlow.mapReady = !!(start.map && start.map.ready && Array.isArray(start.map.rooms) && start.map.rooms.length);
+        lanFlow.mapSent = false; lanFlow.mapMismatch = 0; lanFlow.localClaimed = null; lanFlow.claimAcked = false; lanFlow.enteredVuh = -1;
+        lanFlow.pendingMapInit = null;
         try {
             var rr0 = lanLastRoom || {};
             if (rr0.mode === "client" && rr0.myId) { lanFlow.myId = String(rr0.myId); lanFlow.isClient = true; }
@@ -47229,7 +47402,7 @@ window.__ETC_BOOT__ = function () {
         try { lanOnCloseSide(); } catch (eSide0) {}
         lanActive = false;
         if (lanRoot) lanRoot.visible = false;
-        lanShowSyncTip("联机对局已开始，正在同步进入...", true);
+        lanShowSyncTip("联机对局已开始，正在同步房主地图与中央集合点...", true);
         try { showToast("联机对局已开始，所有成员同步进入中..."); } catch (e) {}
         lanClearFlowTimer();
         lanFlow.timer = setInterval(lanAutoFlowTick, 200);
@@ -47274,17 +47447,19 @@ window.__ETC_BOOT__ = function () {
         } catch (e) {}
         return null;
     }
-    function lanEnsureLabel(vuh, name) {
+    // v44: 标签按真人稳定 id 建键（不再按房间号），这样未选房(vuh=-1)和选房后都能正确显示/跟随
+    function lanEnsureLabel(hOrId, name) {
         var layer = lanLabelLayer(lanFlow.localEnt);
         if (!layer) return null;
-        var human = lanHumanByVuh(vuh);
+        var human = (hOrId && typeof hOrId === "object") ? hOrId : lanHumanById(String(hOrId));
+        var key = human ? String(human.id) : String(hOrId || name || "human");
         var label = human ? lanHumanTag(human) : (String(name || "真人").substring(0, 10) + " · 真人");
         var col = human ? lanLabelColor(human.id) : { text: "#c9ffe9", border: "#59e3b0" };
         var wantW = Math.max(118, Math.min(330, 40 + label.length * 20));
-        var rec = lanLabels[vuh];
+        var rec = lanLabels[key];
         if (!rec || rec.box.destroyed || !rec.box.parent) {
             var box = new Laya.Sprite();
-            box.name = "etc_lan_human_tag_" + vuh;
+            box.name = "etc_lan_human_tag_" + key;
             box.size(wantW, 32); box.mouseEnabled = false;
             var t = new Laya.Text();
             t.text = label; t.fontSize = 19; t.bold = true; t.color = col.text;
@@ -47293,12 +47468,14 @@ window.__ETC_BOOT__ = function () {
             box.addChild(t);
             try { box.zOrder = 200000; } catch (e0) {}
             layer.addChild(box);
-            rec = { box: box, vuh: vuh, txt: t, label: label, w: wantW, colKey: "" };
-            lanLabels[vuh] = rec;
+            rec = { box: box, id: key, vuh: human ? Number(human.vuh) : -1, txt: t, label: label, w: wantW, colKey: "" };
+            lanLabels[key] = rec;
         } else if (rec.label !== label) {
             rec.label = label; rec.w = wantW;
-            try { rec.txt.text = label; rec.txt.color = col.text; rec.txt.width = wantW; rec.box.size(wantW, 32); } catch (eLb) {}
+            try { rec.txt.text = label; rec.txt.width = wantW; rec.box.size(wantW, 32); } catch (eLb) {}
         }
+        rec.human = human || null;
+        rec.vuh = human ? Number(human.vuh) : -1;
         var ck = col.text + "|" + col.border + "|" + rec.w;
         if (rec.colKey !== ck) {
             rec.colKey = ck;
@@ -47312,16 +47489,25 @@ window.__ETC_BOOT__ = function () {
         try { rec.box.visible = true; rec.box.zOrder = 200000; } catch (e1) {}
         return rec;
     }
-    function lanEntityForVuh(vuh) {
+    function lanEntityForHuman(h) {
         try {
-            if (lanFlow.localEnt && lanFlow.myVuh === vuh) return lanFlow.localEnt;
-            for (var i = 0; i < (lanFlow.remotes || []).length; i++) if (lanFlow.remotes[i].human && lanFlow.remotes[i].human.vuh === vuh) return lanFlow.remotes[i].entity;
+            if (!h) return null;
+            if (lanFlow.myHuman && String(lanFlow.myHuman.id) === String(h.id)) {
+                return lanFlow.localEnt || (window.__ETC_YA__ && window.__ETC_YA__.bcc && window.__ETC_YA__.bcc.player) || null;
+            }
+            for (var i = 0; i < (lanFlow.remotes || []).length; i++) {
+                var rec = lanFlow.remotes[i];
+                if (rec && rec.human && String(rec.human.id) === String(h.id)) return rec.entity || null;
+            }
         } catch (e0) {}
         return null;
     }
-    function lanRemoveLabelsExcept(keepVuhs) {
+    function lanEntityForVuh(vuh) {
+        try { var h = lanHumanByVuh(vuh); return h ? lanEntityForHuman(h) : null; } catch (e0) { return null; }
+    }
+    function lanRemoveLabelsExcept(keepIds) {
         for (var k in lanLabels) {
-            if (keepVuhs && keepVuhs[k]) continue;
+            if (keepIds && keepIds[k]) continue;
             try { if (lanLabels[k] && lanLabels[k].box) lanLabels[k].box.removeSelf(); } catch (e) {}
             delete lanLabels[k];
         }
@@ -47332,34 +47518,38 @@ window.__ETC_BOOT__ = function () {
         if (lanFlow.humans && lanFlow.humans.length) {
             for (var hi = 0; hi < lanFlow.humans.length; hi++) {
                 var hh = lanFlow.humans[hi];
-                var cur = lanLabels[hh.vuh];
+                if (!hh) continue;
+                var cur = lanLabels[String(hh.id)];
                 var want = lanHumanTag(hh);
-                if (!cur || cur.label !== want) lanEnsureLabel(hh.vuh, hh.name);
+                if (!cur || cur.label !== want) lanEnsureLabel(hh, hh.name);
             }
         }
-        for (var vuhStr in lanLabels) {
-            var rec = lanLabels[vuhStr]; if (!rec || !rec.box) continue;
-            var vuh = Number(vuhStr);
-            var hLabel = lanHumanByVuh(vuh);
-            var deadNow = !!(lanFlow.deadHumans && lanFlow.deadHumans[vuh]);
-            var entNow = lanEntityForVuh(vuh);
-            if (entNow && entNow.csq) deadNow = true;
-            if (hLabel && hLabel.alive === false) deadNow = true;
-            if (deadNow) { rec.box.visible = false; continue; }
-            var anchor = lanAnchorForVuh(vuh);
-            var ent = lanEntityForVuh(vuh);
-            var ax, ay;
-            // v39: 真人离床走动时标签跟随实体真实位置；躺床/不可见时才锚定床位
+        for (var key in lanLabels) {
+            var rec = lanLabels[key]; if (!rec || !rec.box) continue;
+            var h = lanHumanById(key);
+            if (!h) { try { rec.box.visible = false; } catch (eH0) {} continue; }
+            if (lanIsHumanDead(h)) { try { rec.box.visible = false; } catch (eH1) {} continue; }
+            var ent = lanEntityForHuman(h);
+            var vuh = Number(h.vuh);
+            var anchor = (vuh >= 0) ? lanAnchorForVuh(vuh) : null;
+            var ax, ay, walking = false;
+            // 离床走动（包括还没选房的中央集合阶段）标签跟随实体真实位置；躺床/隐藏时才锚定床位
             if (ent && !ent.bed && ent.zue && ent.zue.visible !== false) {
-                ax = ent.x; ay = ent.y - 28;
+                ax = ent.x; ay = ent.y - 28; walking = true;
             } else if (anchor) {
                 ax = anchor.x; ay = anchor.y;
             } else if (ent) {
                 ax = ent.x; ay = ent.y - 28;
-            } else { rec.box.visible = false; continue; }
+            } else { try { rec.box.visible = false; } catch (eH2) {} continue; }
             rec.box.visible = true;
             rec.box.x = Math.round(ax - rec.w / 2);
-            rec.box.y = Math.round(ay - 170);
+            if (walking) {
+                // v44: 中央集合/走动阶段标签贴近角色头顶（旧值 -170 会被顶部任务横幅挡住），并按座位错开避免两标签重叠
+                var wOff = 95 + ((Number(h.slot) || 0) % 3) * 46;
+                rec.box.y = Math.round(ent.y - wOff);
+            } else {
+                rec.box.y = Math.round(ay - 170);
+            }
             try { rec.box.zOrder = 200000; } catch (eZ) {}
         }
     }
@@ -47369,22 +47559,35 @@ window.__ETC_BOOT__ = function () {
         return true;
     }
     function laneEnsureHumanEntity(ent, human, isLocal) {
-        if (!ent) return;
+        if (!ent || !human) return;
         ent.__etcLanHuman = true;
-        ent.__etcLanVuh = human.vuh;
+        ent.__etcLanHumanId = String(human.id || "");
+        ent.__etcLanSlot = (typeof human.slot === "number") ? human.slot : -1;
+        ent.__etcLanVuh = Number(human.vuh);
         ent.__etcLanName = String(human.name || "真人");
         ent.evy = isLocal ? true : false;
         try { ent.name = String(human.name || (isLocal ? "我" : "真人")); } catch (eNm) {}
-        if (isLocal) {
-            // 本地实体：vuh 使用分配席位；床由官方 yuf.jwa(bed) 进入，绝不能提前写 ent.bed 跳过进房
-            try { ent.vuh = human.vuh; } catch (eL0) {}
-            try { if (ent.player) ent.player.visible = true; } catch (eL1) {}
+        var sp = lanSpawnForHuman(human);
+        var hv = Number(human.vuh);
+        if (!(hv >= 0)) hv = -1;
+        try { ent.vuh = hv; ent.tyd = hv; } catch (eV) {}
+        if (hv < 0) {
+            // v44: 未选房，保持真人站立在地图中央集合点，自由移动/选房由官方 yuf 交互完成
+            try { ent.bed = null; } catch (eB) {}
+            if (isLocal) {
+                try { ent.x = sp.x; ent.y = sp.y; if (ent.player) ent.player.visible = true; lanClearMoveHistory(ent); } catch (eL) {}
+            } else {
+                try { ent.x = sp.x; ent.y = sp.y; if (ent.player) ent.player.visible = true; if (ent.zue) ent.zue.visible = true; } catch (eR) {}
+            }
         } else {
-            // v39.1: 远端真人默认站在分配床位旁边显示真实角色，不预先隐藏成空气；躺床时再由快照切回床位
-            try { ent.vuh = human.vuh; ent.bed = null; } catch (e0) {}
-            var an = lanAnchorForVuh(human.vuh);
-            if (an) { try { ent.x = an.x; ent.y = an.y + 32; if (ent.zue) ent.zue.visible = true; } catch (e1) {} }
-            try { if (ent.player) ent.player.visible = true; } catch (e2) {}
+            var an = lanAnchorForVuh(hv);
+            if (isLocal) {
+                try { if (ent.player) ent.player.visible = true; } catch (eL1) {}
+                if (an && !ent.bed) { try { ent.x = an.x; ent.y = an.y + 32; } catch (eL2) {} }
+            } else {
+                try { ent.bed = null; } catch (e0) {}
+                if (an) { try { ent.x = an.x; ent.y = an.y + 32; if (ent.zue) ent.zue.visible = true; if (ent.player) ent.player.visible = true; } catch (e1) {} }
+            }
         }
     }
     function laneAssignEntityToVuh(ent, vuh) {
@@ -47420,6 +47623,192 @@ window.__ETC_BOOT__ = function () {
             wig.__etcLanSlnGuard = true;
         } catch (e0) {}
     }
+    // ---------------- v44: 动态选房认领 / AI 避让 / 冲突回退 ----------------
+    function lanBedVuh(b) {
+        try {
+            if (!b) return -1;
+            if (b.hxh && b.hxh.vuh !== undefined && Number(b.hxh.vuh) >= 0) return Number(b.hxh.vuh);
+            if (b.vuh !== undefined && Number(b.vuh) >= 0) return Number(b.vuh);
+        } catch (e0) {}
+        return -1;
+    }
+    function lanHostOccupyBedForRemote(rec, bed, vuh) {
+        try {
+            if (!bed) return;
+            try { bed.isOpen = true; if (bed.cms) bed.cms.skin = "build/bed_1.png"; } catch (e0) {}
+            if (rec && rec.entity) {
+                var ent = rec.entity;
+                try { ent.bed = bed; ent.vuh = vuh; ent.tyd = vuh; } catch (e1) {}
+                try { ent.x = bed.x; ent.y = bed.y + 8; if (ent.player) ent.player.visible = false; } catch (e2) {}
+                try {
+                    if (typeof h !== "undefined" && h && h.instance && typeof h.instance.mox === "function" && h.instance.xnp) {
+                        h.instance.mox(h.instance.xnp, bed, ent.vzt, false, ent.hxn);
+                    }
+                } catch (eEv) {}
+                try { bed.isOpen = true; } catch (e3) {}
+            }
+        } catch (e) {}
+    }
+    function lanHostHandleRoomClaimed(ownerId, vuh) {
+        try {
+            if (lanFlow.isClient || !lanMatchActive) return;
+            vuh = Math.floor(Number(vuh));
+            if (!(vuh >= 0)) return;
+            var h = lanHumanById(ownerId); if (!h) return;
+            var bed = lanGetBed(vuh); if (!bed) return;
+            var me = window.__ETC_YA__ && window.__ETC_YA__.bcc && window.__ETC_YA__.bcc.player;
+            if (ownerId === lanFlow.myId) {
+                h.vuh = vuh; lanFlow.myVuh = vuh;
+                try { if (me && me.bed === bed) bed.isOpen = true; } catch (eOwn) {}
+                return;
+            }
+            var reason = "";
+            if (me && me.bed && Number(me.vuh) === vuh) reason = "房主已经选择了这个房间，请换一间";
+            if (!reason) {
+                for (var hi = 0; hi < (lanFlow.humans || []).length; hi++) {
+                    var hu = lanFlow.humans[hi];
+                    if (hu && hu.id !== ownerId && Number(hu.vuh) === vuh) { reason = "该房间已被其他玩家选择，请换一间"; break; }
+                }
+            }
+            var sa = null, y = null, aiIndices = [];
+            try {
+                var ha = window.__ETC_YA__ && window.__ETC_YA__.cyf;
+                sa = ha && ha.ovs; y = sa && sa.yfa;
+            } catch (eSa) {}
+            if (y && Array.isArray(y.player)) {
+                for (var i = 0; i < y.player.length; i++) {
+                    var ai = y.player[i]; if (!ai || ai.__etcLanHuman) continue;
+                    var bedI = (y.bed && y.bed[i]) || ai.bed || null;
+                    var tgt = y.target && y.target[i] || null;
+                    var tBed = tgt ? (tgt.few || tgt) : null;
+                    var sleeper = (ai.bed === bed) || (bedI === bed && ai.vuh === vuh) || (bedI === bed && ai.xqp);
+                    if (sleeper) { reason = "该房间已被 AI 入住，请换一间空房"; break; }
+                    if (bedI === bed || tgt === bed || tBed === bed || (tgt && Number(tgt.vuh) === vuh)) aiIndices.push(i);
+                }
+            }
+            if (!reason && aiIndices.length && y) {
+                var used = {};
+                used[vuh] = true;
+                for (var hu2i = 0; hu2i < (lanFlow.humans || []).length; hu2i++) {
+                    var h2 = lanFlow.humans[hu2i];
+                    if (h2 && Number(h2.vuh) >= 0) used[Number(h2.vuh)] = true;
+                }
+                for (var ai2i = 0; ai2i < y.player.length; ai2i++) {
+                    if (aiIndices.indexOf(ai2i) >= 0) continue;
+                    var b2 = (y.bed && y.bed[ai2i]) || null;
+                    var v2 = lanBedVuh(b2);
+                    if (v2 >= 0) used[v2] = true;
+                }
+                for (var k = 0; k < aiIndices.length; k++) {
+                    var idx = aiIndices[k];
+                    var alt = null, av = -1;
+                    for (var v = 0; v < 12; v++) {
+                        if (used[v]) continue;
+                        var cand = lanGetBed(v);
+                        if (!cand || cand.umd === false || cand.isOpen || (cand.hxh && cand.hxh.evy)) continue;
+                        alt = cand; av = v; break;
+                    }
+                    if (!alt) { reason = "AI 正在附近选房，请换一间空房"; break; }
+                    used[av] = true;
+                    var tg2 = (alt.few && alt.few.isOpen) ? alt : (alt.few || alt);
+                    try {
+                        y.bed[idx] = alt; y.target[idx] = tg2; y.path[idx] = null;
+                        if (sa && typeof sa.qpw === "function") sa.qpw(idx);
+                        try { console.log("ETC LAN AI retarget i=" + idx + " vuh " + vuh + " -> " + av); } catch (eLogR) {}
+                    } catch (eSetR) {}
+                }
+            }
+            if (reason) {
+                h.vuh = -1;
+                for (var rj = 0; rj < (lanFlow.remotes || []).length; rj++) {
+                    var recRj = lanFlow.remotes[rj];
+                    if (recRj && recRj.human && recRj.human.id === ownerId) {
+                        recRj.human.vuh = -1;
+                        if (recRj.entity) {
+                            try {
+                                recRj.entity.bed = null; recRj.entity.vuh = -1; recRj.entity.tyd = -1;
+                                if (recRj.entity.player) recRj.entity.player.visible = !recRj.entity.csq;
+                            } catch (eRjE) {}
+                        }
+                        break;
+                    }
+                }
+                lanSendSignal({ kind: "roomClaimReject", data: { id: ownerId, vuh: vuh, error: reason } });
+                try { console.log("ETC LAN room claim rejected id=" + ownerId + " vuh=" + vuh + " reason=" + reason); } catch (eRej) {}
+                return;
+            }
+            h.vuh = vuh;
+            var rec = null;
+            for (var ri = 0; ri < (lanFlow.remotes || []).length; ri++) {
+                if (lanFlow.remotes[ri] && lanFlow.remotes[ri].human && lanFlow.remotes[ri].human.id === ownerId) { rec = lanFlow.remotes[ri]; break; }
+            }
+            if (rec) {
+                rec.human.vuh = vuh;
+                if (rec.entity) {
+                    try { rec.entity.vuh = vuh; rec.entity.tyd = vuh; } catch (eEv) {}
+                }
+                lanHostOccupyBedForRemote(rec, bed, vuh);
+            }
+            try { console.log("ETC LAN host accepted room claim id=" + ownerId + " vuh=" + vuh); } catch (eAcc) {}
+            try { lanUpdateLabels(); } catch (eLab) {}
+        } catch (e0) { try { console.warn("ETC LAN handle roomClaimed", e0); } catch (e1) {} }
+    }
+    function lanForceWakeLocal(msg) {
+        try {
+            var p = window.__ETC_YA__ && window.__ETC_YA__.bcc && window.__ETC_YA__.bcc.player;
+            var yuf = null;
+            try { yuf = window.__ETC_YA__.wgt && window.__ETC_YA__.wgt.nsd && window.__ETC_YA__.wgt.nsd.yuf; } catch (eY) {}
+            if (!yuf) { try { yuf = etcGetGameMap().nsd.yuf; } catch (eY2) {} }
+            var bed = p ? (p.bed || (Number(p.vuh) >= 0 ? lanGetBed(p.vuh) : null)) : null;
+            if (p) {
+                try { if (bed) { bed.isOpen = false; if (bed.cms) bed.cms.skin = "build/bed_1.png"; } } catch (eB) {}
+                try { if (bed && yuf && typeof yuf.ior === "function") yuf.ior(bed); } catch (eIor) {}
+                try {
+                    p.bed = null; p.vuh = -1; p.tyd = -1; p.xqp = false; p.aoy = false;
+                    if (p.player) p.player.visible = true;
+                    if (p.yxn && typeof p.yxn.play === "function") p.yxn.play(0, true);
+                    var sp = lanSpawnForHuman(lanFlow.myHuman || { id: lanFlow.myId, slot: lanFlow.mySlot });
+                    p.x = sp.x; p.y = sp.y; lanClearMoveHistory(p);
+                } catch (eRst) {}
+                try { if (yuf) { yuf.ock = yuf.jwa; yuf.zvd = null; } } catch (eYuf) {}
+            }
+            lanFlow.localClaimed = null; lanFlow.claimAcked = false; lanFlow.myVuh = -1;
+            if (lanFlow.myHuman) lanFlow.myHuman.vuh = -1;
+            try { console.log("ETC LAN force wake local -> spawn " + (msg || "")); } catch (eL) {}
+            if (msg) { try { showToast(msg); } catch (eT) {} }
+            try { lanUpdateLabels(); } catch (eU) {}
+            return true;
+        } catch (e0) { return false; }
+    }
+    function lanInstallYufChooseGuard() {
+        try {
+            var yuf = null;
+            try { yuf = window.__ETC_YA__.wgt && window.__ETC_YA__.wgt.nsd && window.__ETC_YA__.wgt.nsd.yuf; } catch (eY0) {}
+            if (!yuf) { try { yuf = etcGetGameMap().nsd.yuf; } catch (eY1) {} }
+            if (!yuf || yuf.__etcLanJwaGuard || typeof yuf.jwa !== "function") return;
+            var origJwa = yuf.jwa;
+            yuf.jwa = function (bed) {
+                try {
+                    if (lanMatchActive && bed) {
+                        var bv = lanBedVuh(bed);
+                        var owner = (bv >= 0) ? lanHumanByVuh(bv) : null;
+                        var myH = lanFlow.myHuman;
+                        if (owner && myH && owner.id !== myH.id) {
+                            try { showToast("该房间已被 " + (owner.name || "其他玩家") + " 选择，请换一间空房"); } catch (eT1) {}
+                            return;
+                        }
+                        if (bed.isOpen && !(this.player && this.player.bed === bed)) {
+                            try { showToast("该房间已被占用，请换一间空房"); } catch (eT2) {}
+                            return;
+                        }
+                    }
+                } catch (eG) {}
+                return origJwa.apply(this, arguments);
+            };
+            yuf.__etcLanJwaGuard = true;
+            yuf.__etcLanOrigJwa = origJwa;
+        } catch (e0) {}
+    }
     function lanSetupMatch(info) {
         if (!window.__ETC_YA__ || !window.__ETC_YA__.bcc) { lanFlowStop("进入对局失败：未找到对局对象"); return; }
         var rsi = window.__ETC_YA__.bcc;
@@ -47439,9 +47828,14 @@ window.__ETC_BOOT__ = function () {
             lanFlowStop("进入对局失败：未在大厅名单中找到你的席位（房主可能已解散房间），请重新加入");
             return;
         }
+        for (var h0 = 0; h0 < humans.length; h0++) {
+            humans[h0].vuh = (typeof humans[h0].vuh === "number" && humans[h0].vuh >= 0) ? Number(humans[h0].vuh) : -1;
+            if (typeof humans[h0].slot !== "number" || humans[h0].slot < 0) humans[h0].slot = h0;
+        }
         lanFlow.myId = myId;
         lanFlow.myHuman = me;
-        lanFlow.myVuh = Number(me.vuh);
+        lanFlow.mySlot = Number(me.slot);
+        lanFlow.myVuh = Number(me.vuh) >= 0 ? Number(me.vuh) : -1;
         lanFlow.isClient = (myId !== "host") && !(r.mode === "host");
         lanFlow.ghostEntered = false;
         try {
@@ -47454,15 +47848,29 @@ window.__ETC_BOOT__ = function () {
         } catch (eGuard0) {}
         lanFlow.humans = humans;
         lanFlow.enteredVuh = -1;
-        try { lanPrepareHumanRooms(humans.map(function (x) { return Number(x.vuh); })); } catch (ePrep) {}
-        // v39: 本地可控角色永远取 bcc.player（不是硬编码 uru[0]）；远端真人映射到其余实体，绝不占用本地身体
+        lanFlow.localClaimed = null; lanFlow.claimAcked = false; lanFlow.mapSent = false; lanFlow.mapMismatch = 0;
+        // v44: 服务端唯一地图 —— 房主以开局时官方出生点作为集合点并广播完整房间布局，队员直接按此地图进入同一局
         var localEnt = rsi.player || rsi.uru[0];
+        var mp = (lanFlow.pendingMapInit && Array.isArray(lanFlow.pendingMapInit.rooms) && lanFlow.pendingMapInit.rooms.length) ? lanFlow.pendingMapInit : (info.map || null);
+        lanFlow.pendingMapInit = null;
+        var spInfo = (mp && mp.spawn && isFinite(Number(mp.spawn.x)) && isFinite(Number(mp.spawn.y))) ? { x: Math.round(Number(mp.spawn.x)), y: Math.round(Number(mp.spawn.y)) } : { x: 2025, y: 1935 };
+        // v44: 集合点使用服务端 start.map.spawn（标准地图中央 2025,1935），不依赖进局瞬间可能尚未初始化的本地角色坐标
+        if (!(spInfo.x > 200 && spInfo.x < 4000 && spInfo.y > 200 && spInfo.y < 4000)) spInfo = { x: 2025, y: 1935 };
+        lanFlow.spawn = spInfo;
+        lanFlow.serverMap = (mp && Array.isArray(mp.rooms) && mp.rooms.length) ? mp : null;
+        lanFlow.mapReady = !!(mp && mp.ready && Array.isArray(mp.rooms) && mp.rooms.length);
+        // v39: 本地可控角色永远取 bcc.player（不是硬编码 uru[0]）；远端真人映射到其余实体，绝不占用本地身体
         lanFlow.localEnt = localEnt;
         lanFlow.remotes = [];
+        try { lanInstallYufChooseGuard(); } catch (eGuardY) {}
         var usedEnt = [];
         for (var h = 0; h < humans.length; h++) {
             var hu = humans[h];
-            if (hu.id === myId) { laneEnsureHumanEntity(localEnt, hu, true); usedEnt.push(localEnt); break;
+            if (hu.id === myId) {
+                laneEnsureHumanEntity(localEnt, hu, true);
+                usedEnt.push(localEnt);
+                try { console.log("ETC LAN local spawn id=" + myId + " slot=" + hu.slot + " room=" + hu.vuh + " pos=" + Math.round(localEnt.x) + "," + Math.round(localEnt.y) + " spawn=" + lanFlow.spawn.x + "," + lanFlow.spawn.y); } catch (eSp) {}
+                break;
             }
         }
         var remotePool = [];
@@ -47500,24 +47908,23 @@ window.__ETC_BOOT__ = function () {
         if (lanFlow.isClient) {
             try { if (g && g.instance && g.instance.svc) g.instance.svc("trollUpData"); } catch (eT) {}
         }
-        // 清理旧标签并创建真人标签（只给真人）
+        // 清理旧标签并创建真人标签（按稳定 id 建键，只给真人）
         for (var k in lanLabels) { try { lanLabels[k].box.removeSelf(); } catch (eL) {} }
         lanLabels = {};
         var keep = {};
         for (var q2 = 0; q2 < humans.length; q2++) {
             var hh = humans[q2];
-            keep[hh.vuh] = true;
-            lanEnsureLabel(hh.vuh, hh.name);
+            keep[String(hh.id)] = true;
+            lanEnsureLabel(hh, hh.name);
         }
         lanRemoveLabelsExcept(keep);
-        // 本地进入分配的房间
-        lanEnterMyRoom();
+        // v44: 不在开局传送进房、不预分配床位。真人全部站在地图中央集合点，由官方移动/交互自由选房。
         lanMatchActive = true;
         lanFlow.tick = 0;
         lanFlow.lastSnapshotSeq = -1;
         lanFlow.applyCount = 0;
         lanFlow.worldSendCount = 0;
-        lanFlow.alivePrev = {}; lanFlow.deadHumans = {}; lanFlow.elimDone = {}; lanFlow.elimFeed = [];
+        lanFlow.alivePrev = {}; lanFlow.deadHumans = {}; lanFlow.deadHumanIds = {}; lanFlow.elimDone = {}; lanFlow.elimFeed = [];
         lanFlow.elimBannerText = ""; lanFlow.elimBannerUntil = 0; lanFlow.localDeadAnnounced = false; lanFlow.lastGoodPlayerState = null; try { if (lanFlow.elimBanner) lanFlow.elimBanner.visible = false; } catch (eEb0) {}
         lanFlow.walletRev = 0; lanFlow.lastSentGold = { g1: -1, g2: -1 }; lanFlow.remoteWalletRev = {};
         lanFlow.pendingGifts = {}; lanFlow.giftResults = {}; lanFlow.giftSeen = {};
@@ -47526,9 +47933,12 @@ window.__ETC_BOOT__ = function () {
         lanFlow.timer = setInterval(lanGameTick, 66);
         lanUpdateLabels();
         try {
-            console.log("ETC LAN match setup myId=" + myId + " myVuh=" + me.vuh + " humans=" + humans.map(function (x) { return x.name + ":" + x.vuh; }).join(","));
-            showToast("已进入真实局域网对局：你的真人标签已显示（房间 " + me.vuh + "）");
+            console.log("ETC LAN match setup myId=" + myId + " slot=" + lanFlow.mySlot + " myVuh=" + lanFlow.myVuh + " spawn=" + lanFlow.spawn.x + "," + lanFlow.spawn.y + " mapReady=" + lanFlow.mapReady + " humans=" + humans.map(function (x) { return x.name + "#" + x.slot + ":v" + x.vuh; }).join(","));
+            showToast("已进入房主生成的同一局：全员在地图中央集合，走到空房间上床即可选房");
         } catch (e3) {}
+        if (!lanFlow.isClient) {
+            setTimeout(function () { try { if (lanMatchActive && !lanFlow.isClient) lanHostPublishMap(); } catch (ePm) {} }, 90);
+        }
     }
     function lanHostFixAiBeds() {
         try {
@@ -47744,7 +48154,10 @@ window.__ETC_BOOT__ = function () {
                     if (!he || !he.__etcLanHuman) continue;
                     var hn = he.__etcLanName || he.name || "";
                     if (lanFlow.localEnt === he && lanFlow.myHuman) hn = lanFlow.myHuman.name;
-                    humans.push({ idx: hi, vuh: he.vuh, alive: !he.csq, hp: Number(he.HP) || 0, name: String(hn) });
+                    var heId = String(he.__etcLanHumanId || "");
+                    var heH = heId ? lanHumanById(heId) : null;
+                    var heVuh = (heH && Number(heH.vuh) >= 0) ? Number(heH.vuh) : ((Number(he.vuh) >= 0) ? Number(he.vuh) : -1);
+                    humans.push({ idx: hi, id: heId, slot: Number(he.__etcLanSlot), vuh: heVuh, alive: !he.csq, hp: Number(he.HP) || 0, name: String(hn) });
                 }
             } catch (eH) {}
             var ais = [];
@@ -47788,6 +48201,11 @@ window.__ETC_BOOT__ = function () {
             if (isMine) {
                 // 自己的房间：等级/皮肤/上限由本地官方升级操作权威，绝不能用在途旧快照回滚；
                 // 只接受房主权威的猎梦者伤害：门被打破（umd=false）与同级扣血。
+                if (!isDoor) {
+                    // 自己的床：本地 jwa 已置占用；房主确认占用后同步 open=true（绝不因在途旧快照回滚成 false）
+                    if (st.open === true && block.isOpen !== true) { try { block.isOpen = true; } catch (eOwnOpen) {} }
+                    return;
+                }
                 if (isDoor) {
                     if (st.umd === false) {
                         try {
@@ -47881,50 +48299,84 @@ window.__ETC_BOOT__ = function () {
                     if (rv.bed) lanApplyBlock(lanGetBed(v), rv.bed, false, mine);
                 }
             }
-            // 客户端应用房主权威的真人存活状态：被房主端猎梦者打死的本机玩家，在这里同步触发淘汰。
+            // 客户端应用房主权威的真人房间归属/存活状态（v44 按真人稳定 id 对应，不按固定房间号）
             if (lanFlow.isClient && Array.isArray(world.humans)) {
                 for (var hw = 0; hw < world.humans.length; hw++) {
                     var hh = world.humans[hw]; if (!hh) continue;
-                    // 同步队友昵称（改名后头顶即时更新）
-                    if (hh.name && hh.vuh !== lanFlow.myVuh) {
-                        for (var hr = 0; hr < lanFlow.remotes.length; hr++) if (lanFlow.remotes[hr].human.vuh === hh.vuh && lanFlow.remotes[hr].human.name !== hh.name) {
-                            lanFlow.remotes[hr].human.name = hh.name;
-                            if (lanFlow.remotes[hr].entity) lanFlow.remotes[hr].entity.__etcLanName = hh.name;
-                            lanEnsureLabel(hh.vuh, hh.name);
-                        }
-                    }
-                    if (hh.vuh !== lanFlow.myVuh && hh.alive === false) {
-                        if (!lanFlow.deadHumans) lanFlow.deadHumans = {};
-                        lanFlow.deadHumans[hh.vuh] = true;
-                        for (var rdd = 0; rdd < lanFlow.remotes.length; rdd++) {
-                            var rrecD = lanFlow.remotes[rdd];
-                            if (rrecD && rrecD.human && Number(rrecD.human.vuh) === Number(hh.vuh) && rrecD.entity) {
-                                var entD = rrecD.entity;
-                                try {
-                                    entD.csq = true; entD.HP = 0; entD.bed = null;
-                                    if (entD.player) entD.player.visible = false;
-                                    if (entD.zue) entD.zue.visible = false;
-                                } catch (eHidD) {}
+                    var hid = String(hh.id || "");
+                    var hl = hid ? lanHumanById(hid) : null;
+                    if (!hl) continue;
+                    if (typeof hh.vuh === "number" && hh.vuh < 0 && Number(hl.vuh) >= 0 && !(hid === lanFlow.myId && lanFlow.localClaimed)) {
+                        hl.vuh = -1;
+                        if (hid === lanFlow.myId) lanFlow.myVuh = -1;
+                        for (var hvR0 = 0; hvR0 < (lanFlow.remotes || []).length; hvR0++) {
+                            var hrecV0 = lanFlow.remotes[hvR0];
+                            if (hrecV0 && hrecV0.human && hrecV0.human.id === hid) {
+                                hrecV0.human.vuh = -1;
+                                if (hrecV0.entity) { try { hrecV0.entity.vuh = -1; } catch (eWv0) {} }
                             }
                         }
-                        try { if (lanLabels[hh.vuh]) lanLabels[hh.vuh].box.visible = false; } catch (eLbD) {}
+                        try { lanEnsureLabel(hl, hl.name); } catch (eWl0) {}
                     }
-                    if (hh.vuh === lanFlow.myVuh && hh.alive === false) {
-                        if (!lanFlow.deadHumans) lanFlow.deadHumans = {};
-                        lanFlow.deadHumans[hh.vuh] = true;
-                        var meP = window.__ETC_YA__.bcc.player;
-                        if (meP && !meP.csq) {
-                            try {
-                                // v35: 不能只 xxz 扣血（那只消失实体，不会清床/弹结算）；走原版猎梦者淘汰流程 gla()。
-                                var gc0 = window.__ETC_YA__.cyf && window.__ETC_YA__.cyf.dci;
-                                var gfn = (gc0 && typeof gc0.gla === "function") ? gc0.gla : null;
-                                if (gfn) {
-                                    try { if ((Number(meP.HP) || 0) > 500) meP.HP = 1; } catch (eHp0) {}
-                                    gfn.call(gc0, meP);
-                                } else {
-                                    meP.xxz((Number(meP.HP) || 0) + 1e7);
+                    if (typeof hh.vuh === "number" && hh.vuh >= 0 && Number(hl.vuh) !== Number(hh.vuh)) {
+                        hl.vuh = Number(hh.vuh);
+                        if (hid === lanFlow.myId) {
+                            lanFlow.myVuh = Number(hh.vuh); lanFlow.claimAcked = true;
+                            if (lanFlow.localClaimed) lanFlow.localClaimed.vuh = Number(hh.vuh);
+                        }
+                        for (var hvR = 0; hvR < (lanFlow.remotes || []).length; hvR++) {
+                            var hrecV = lanFlow.remotes[hvR];
+                            if (hrecV && hrecV.human && hrecV.human.id === hid) {
+                                hrecV.human.vuh = Number(hh.vuh);
+                                if (hrecV.entity) { try { hrecV.entity.vuh = Number(hh.vuh); } catch (eWv) {} }
+                            }
+                        }
+                        try { lanEnsureLabel(hl, hl.name); } catch (eWl) {}
+                    }
+                    if (hh.name && hl.name !== hh.name) {
+                        hl.name = String(hh.name).substring(0, 10);
+                        for (var hr = 0; hr < (lanFlow.remotes || []).length; hr++) {
+                            if (lanFlow.remotes[hr].human && lanFlow.remotes[hr].human.id === hid) {
+                                lanFlow.remotes[hr].human.name = hl.name;
+                                if (lanFlow.remotes[hr].entity) lanFlow.remotes[hr].entity.__etcLanName = hl.name;
+                            }
+                        }
+                        try { lanEnsureLabel(hl, hl.name); } catch (eWn) {}
+                    }
+                    if (hh.alive === false) {
+                        if (!lanFlow.deadHumanIds) lanFlow.deadHumanIds = {};
+                        lanFlow.deadHumanIds[hid] = true;
+                        if (Number(hl.vuh) >= 0) { if (!lanFlow.deadHumans) lanFlow.deadHumans = {}; lanFlow.deadHumans[Number(hl.vuh)] = true; }
+                        if (hid !== lanFlow.myId) {
+                            hl.alive = false;
+                            for (var rdd = 0; rdd < (lanFlow.remotes || []).length; rdd++) {
+                                var rrecD = lanFlow.remotes[rdd];
+                                if (rrecD && rrecD.human && rrecD.human.id === hid && rrecD.entity) {
+                                    var entD = rrecD.entity;
+                                    try {
+                                        entD.csq = true; entD.HP = 0;
+                                        if (entD.player) entD.player.visible = false;
+                                        if (entD.zue) entD.zue.visible = false;
+                                    } catch (eHidD) {}
                                 }
-                            } catch (eKill) {}
+                            }
+                            try { if (lanLabels[hid]) lanLabels[hid].box.visible = false; } catch (eLbD) {}
+                        } else {
+                            var meP = window.__ETC_YA__.bcc.player;
+                            if (meP && !meP.csq) {
+                                try {
+                                    // v35: 不能只 xxz 扣血（那只消失实体，不会清床/弹结算）；走原版猎梦者淘汰流程 gla()。
+                                    var gc0 = window.__ETC_YA__.cyf && window.__ETC_YA__.cyf.dci;
+                                    var gfn = (gc0 && typeof gc0.gla === "function") ? gc0.gla : null;
+                                    if (gfn) {
+                                        try { if ((Number(meP.HP) || 0) > 500) meP.HP = 1; } catch (eHp0) {}
+                                        gfn.call(gc0, meP);
+                                    } else {
+                                        meP.xxz((Number(meP.HP) || 0) + 1e7);
+                                    }
+                                } catch (eKill) {}
+                            }
+                            try { if (lanLabels[hid]) lanLabels[hid].box.visible = false; } catch (eLbSelf) {}
                         }
                     }
                 }
@@ -47984,7 +48436,7 @@ window.__ETC_BOOT__ = function () {
                             if (lanFlow.remotes[k].entity) lanFlow.remotes[k].entity.__etcLanName = h.name;
                         }
                     }
-                    lanEnsureLabel(h.vuh, h.name);
+                    lanEnsureLabel(h, h.name);
                 }
             }
         }
@@ -47996,7 +48448,8 @@ window.__ETC_BOOT__ = function () {
             lanFlow.humans = lanFlow.humans.filter(function (h) { if (h && h.id === id) { gone = h; return false; } return true; });
         }
         if (gone) {
-            try { if (lanLabels[gone.vuh]) { lanLabels[gone.vuh].box.removeSelf(); delete lanLabels[gone.vuh]; } } catch (eL0) {}
+            try { if (lanLabels[String(gone.id)]) { lanLabels[String(gone.id)].box.removeSelf(); delete lanLabels[String(gone.id)]; } } catch (eL0) {}
+            try { if (lanFlow.deadHumanIds) delete lanFlow.deadHumanIds[String(gone.id)]; } catch (eLd) {}
         }
         if (Array.isArray(lanFlow.remotes)) {
             for (var i = 0; i < lanFlow.remotes.length; i++) {
@@ -48021,7 +48474,11 @@ window.__ETC_BOOT__ = function () {
         var ent = rec.entity;
         if (!ent.__etcLanHuman) laneEnsureHumanEntity(ent, rec.human, false);
         try {
-            var humanVuh = rec.human.vuh;
+            var humanVuh = Number(rec.human.vuh);
+            if (!(humanVuh >= 0)) {
+                // 远端真人还没完成服务端房间认领时，不能把未确认的 vuh 当正式房间去改房主端床/门
+                humanVuh = -1;
+            }
             // 房主权威接受真人客户端上报的房间/门/床升级
             if (!lanFlow.isClient) {
                 var vuh = (typeof st.vuh === "number" && st.vuh >= 0) ? st.vuh : humanVuh;
@@ -48074,7 +48531,8 @@ window.__ETC_BOOT__ = function () {
                 try { ent.csq = true; ent.HP = 0; } catch (eHostDead) {}
             }
             var onBed = !!st.bed && alive;
-            var bed0 = onBed ? lanGetBed(humanVuh) : null;
+            var bedVuhRemote = (humanVuh >= 0) ? humanVuh : ((typeof st.vuh === "number" && st.vuh >= 0) ? Number(st.vuh) : -1);
+            var bed0 = onBed ? lanGetBed(bedVuhRemote) : null;
             // v39: 远端真人位置使用其真实上报坐标（离床走动/跑动实时跟随），只有躺床时才锚定床位；不再强行瞬移/钉死
             var tx, ty;
             if (onBed && bed0) { tx = bed0.x; ty = bed0.y + 8; }
@@ -48099,13 +48557,14 @@ window.__ETC_BOOT__ = function () {
                 else { ent.x += dx * 0.62; ent.y += dy * 0.62; }
             }
             if (typeof st.dir === "number" && isFinite(st.dir)) { try { ent.direction = st.dir; } catch (eDir) {} }
-            try { ent.vuh = humanVuh; } catch (eV) {}
+            // 只有服务端/房主已确认认领(humanVuh>=0)才写入实体 vuh；未确认的 bed 状态只用于临时视觉锚定，不能污染世界同步
+            try { ent.vuh = (humanVuh >= 0) ? humanVuh : -1; } catch (eV) {}
             if (ent.zue) ent.zue.visible = alive;
             if (st.alive === false) { try { ent.HP = 0; } catch (eDeadHp) {} }
             if (st.name && rec.human.name !== st.name) {
                 rec.human.name = String(st.name).slice(0, 10);
                 ent.__etcLanName = rec.human.name;
-                lanEnsureLabel(humanVuh, rec.human.name);
+                lanEnsureLabel(rec.human, rec.human.name);
             }
             rec.applied = true;
         } catch (e) {}
@@ -48150,12 +48609,15 @@ window.__ETC_BOOT__ = function () {
             if (lanFlow.elimDone[id]) return;
             lanFlow.elimDone[id] = true;
             var h = lanHumanById(id);
+            if (h) h.alive = false;
+            if (!lanFlow.deadHumanIds) lanFlow.deadHumanIds = {};
+            lanFlow.deadHumanIds[id] = true;
             var vuh = (h && h.vuh !== undefined) ? h.vuh : data.vuh;
-            if (vuh !== undefined && vuh !== null) {
+            if (vuh !== undefined && vuh !== null && Number(vuh) >= 0) {
                 if (!lanFlow.deadHumans) lanFlow.deadHumans = {};
                 lanFlow.deadHumans[vuh] = true;
-                try { if (lanLabels[vuh]) lanLabels[vuh].box.visible = false; } catch (eLb) {}
             }
+            try { if (lanLabels[id]) lanLabels[id].box.visible = false; } catch (eLb) {}
             if (h && h.id !== lanFlow.myId) {
                 try {
                     for (var rdE = 0; rdE < (lanFlow.remotes || []).length; rdE++) {
@@ -48265,7 +48727,7 @@ window.__ETC_BOOT__ = function () {
                 if (__localDead && __flT.myVuh >= 0) {
                     if (!__flT.deadHumans) __flT.deadHumans = {};
                     __flT.deadHumans[__flT.myVuh] = true;
-                    try { if (lanLabels[__flT.myVuh]) lanLabels[__flT.myVuh].box.visible = false; } catch (eLblDead) {}
+                    try { if (lanLabels[String(__flT.myId)]) lanLabels[String(__flT.myId)].box.visible = false; } catch (eLblDead) {}
                     if (!__flT.isClient && !__flT.localDeadAnnounced) {
                         __flT.localDeadAnnounced = true;
                         var __meH = lanHumanById(__flT.myId);
@@ -48281,7 +48743,7 @@ window.__ETC_BOOT__ = function () {
                 try { lanUpdateElimBanner(); } catch (eBanDead) {}
                 try {
                     var wsD = window.__ETC_LAN_STATE__ || {};
-                    wsD.active = true; wsD.myId = __flT.myId; wsD.myVuh = __flT.myVuh; wsD.isClient = __flT.isClient;
+                    wsD.active = true; wsD.myId = __flT.myId; wsD.myVuh = __flT.myVuh; wsD.mySlot = __flT.mySlot; wsD.isClient = __flT.isClient;
                     wsD.elimFeed = (__flT.elimFeed || []).slice(-5);
                     wsD.deadHumans = Object.keys(__flT.deadHumans || {});
                     wsD.pendingGifts = Object.keys(__flT.pendingGifts || {}).length;
@@ -48310,18 +48772,30 @@ window.__ETC_BOOT__ = function () {
                     fl.worldSendCount = (fl.worldSendCount || 0) + 1;
                 }
             }
-            // 4) 确保本地人在自己的分配房间；躺床期间把坐标固定在床位，起床后从床边开始移动（避免瞬移回出生点）
+            // 4) v44: 不传送、不预分配房间。本地真人自行走到空床并上床选房，选房后上报 roomClaim（服务端先到先得 + 房主 AI 冲突核验）
             var me = window.__ETC_YA__.bcc.player;
-            var myVuhN = Number(fl.myVuh);
-            if (me && myVuhN >= 0) {
-                if (me.bed && Number(me.vuh) === myVuhN) {
-                    var myBedNow = me.bed || lanGetBed(myVuhN);
-                    if (myBedNow && (Math.abs(me.x - myBedNow.x) > 12 || Math.abs(me.y - (myBedNow.y + 30)) > 12)) {
-                        try { me.x = myBedNow.x; me.y = myBedNow.y + 30; } catch (eAnchor) {}
+            if (me) {
+                var myBed = me.bed || null;
+                var bedVuh = lanBedVuh(myBed);
+                if (!(bedVuh >= 0) && Number(me.vuh) >= 0) bedVuh = Number(me.vuh);
+                if (myBed && bedVuh >= 0) {
+                    if (!fl.localClaimed || Number(fl.localClaimed.vuh) !== bedVuh) {
+                        fl.localClaimed = { vuh: bedVuh, at: Date.now() };
+                        fl.myVuh = bedVuh; fl.claimAcked = false; fl.roomClaimSentAt = Date.now();
+                        try { myBed.isOpen = true; if (myBed.cms) myBed.cms.skin = "build/bed_1.png"; } catch (eOwnB) {}
+                        if (fl.myHuman) fl.myHuman.vuh = bedVuh;
+                        lanSendSignal({ kind: "roomClaim", data: { vuh: bedVuh } });
+                        try { console.log("ETC LAN local choose room id=" + fl.myId + " vuh=" + bedVuh + " pos=" + Math.round(me.x) + "," + Math.round(me.y)); } catch (eC0) {}
+                        try { lanUpdateLabels(); } catch (eC1) {}
+                    } else if (!fl.claimAcked && Date.now() - (fl.roomClaimSentAt || 0) > 1500) {
+                        fl.roomClaimSentAt = Date.now();
+                        lanSendSignal({ kind: "roomClaim", data: { vuh: bedVuh } });
                     }
-                } else if (Number(me.vuh) !== myVuhN || Number(fl.enteredVuh) !== myVuhN) {
-                    // 只负责把还没分配房间的本地人送进自己的分配房；起床后站立在房间内不再被自动按回床上
-                    if (fl.enteredVuh !== myVuhN || Number(me.vuh) !== myVuhN) { if (fl.tick % 20 === 5) lanEnterMyRoom(); }
+                } else if (fl.localClaimed) {
+                    // 已起床（通常是被拒绝回退）→ 清空本地认领状态，重新自由选房
+                    fl.localClaimed = null; fl.claimAcked = false; fl.myVuh = -1;
+                    if (fl.myHuman) fl.myHuman.vuh = -1;
+                    try { lanUpdateLabels(); } catch (eC2) {}
                 }
             }
             // 4.5) 房主检测真人死亡（被猎梦者淘汰）并广播给所有端；同时处理客户端赠礼重试与淘汰横幅
@@ -48333,7 +48807,7 @@ window.__ETC_BOOT__ = function () {
             // 6) 客户端持续冻结本地猎梦者/AI，防止出现“房主/客户端两套系统”；每隔 2 秒再兜底一次
             if (fl.tick === 20 || fl.tick === 60 || fl.tick % 30 === 0) {
                 lanFilterAiControllerNow();
-                if (!fl.isClient) { try { lanHostFixAiBeds(); } catch (eFixAi) {} }
+                if (!fl.isClient && !fl.mapSent) { try { lanHostPublishMap(); } catch (eMapP) {} }
                 if (fl.isClient) {
                     try { if (g && g.instance && g.instance.svc) g.instance.svc("trollUpData"); } catch (eTk) {}
                 }
@@ -48346,15 +48820,17 @@ window.__ETC_BOOT__ = function () {
                     try { showToast("联机对局已结束"); } catch (eT) {}
                 }
             }
-            var _bd0 = lanGetBed(fl.myVuh);
+            var _bd0 = (fl.myVuh >= 0) ? lanGetBed(fl.myVuh) : null;
             var _lb0 = {};
-            for (var _lk in lanLabels) { try { _lb0[_lk] = { x: Math.round(lanLabels[_lk].box.x), y: Math.round(lanLabels[_lk].box.y), vis: lanLabels[_lk].box.visible, text: lanLabels[_lk].label }; } catch (eLb) {} }
-            window.__ETC_LAN_STATE__ = { active: true, myId: fl.myId, myVuh: fl.myVuh, isClient: fl.isClient,
+            for (var _lk in lanLabels) { try { var _lhp = lanHumanById(_lk); _lb0[_lk] = { id: _lk, vuh: _lhp ? Number(_lhp.vuh) : -1, x: Math.round(lanLabels[_lk].box.x), y: Math.round(lanLabels[_lk].box.y), vis: lanLabels[_lk].box.visible, text: lanLabels[_lk].label }; } catch (eLb) {} }
+            window.__ETC_LAN_STATE__ = { active: true, myId: fl.myId, myVuh: fl.myVuh, mySlot: fl.mySlot, isClient: fl.isClient,
+                spawn: { x: fl.spawn.x, y: fl.spawn.y }, mapReady: !!fl.mapReady, mapMismatch: fl.mapMismatch || 0, mapHash: fl.serverMap ? String(fl.serverMap.hash || "") : "",
                 humans: fl.humans, applyCount: fl.applyCount, labels: Object.keys(lanLabels), worldSendCount: fl.worldSendCount,
                 elimFeed: (fl.elimFeed || []).slice(-5), deadHumans: Object.keys(fl.deadHumans || {}), pendingGifts: Object.keys(fl.pendingGifts || {}).length, voice: (typeof lanVoiceStateSummary === "function" ? lanVoiceStateSummary() : null),
                 anchor: lanAnchorForVuh(fl.myVuh) ? { x: lanAnchorForVuh(fl.myVuh).x, y: lanAnchorForVuh(fl.myVuh).y } : null,
                 bed: _bd0 ? { x: _bd0.x, y: _bd0.y, umd: _bd0.umd, level: _bd0.level, open: _bd0.isOpen } : null,
                 labelPos: _lb0, localPos: me ? { x: me.x, y: me.y, vuh: me.vuh, bed: !!me.bed } : null,
+                claim: fl.localClaimed ? { vuh: fl.localClaimed.vuh, acked: !!fl.claimAcked } : null,
                 snapshotSeq: fl.lastSnapshotSeq, snapshot: lanLastSnapshot ? { seq: lanLastSnapshot.seq, players: Object.keys(lanLastSnapshot.players || {}), ghost: lanLastSnapshot.world && lanLastSnapshot.world.ghost ? true : false } : null };
         } catch (e) {
             try { console.warn("ETC LAN game tick", e); } catch (e2) {}
@@ -48380,7 +48856,12 @@ window.__ETC_BOOT__ = function () {
         lanFlow.remotes = [];
         lanFlow.localEnt = null;
         lanFlow.myHuman = null;
+        lanFlow.mySlot = -1;
+        lanFlow.myVuh = -1;
         lanFlow.enteredVuh = -1;
+        lanFlow.localClaimed = null; lanFlow.claimAcked = false; lanFlow.roomClaimSentAt = 0;
+        lanFlow.mapReady = false; lanFlow.mapSent = false; lanFlow.serverMap = null; lanFlow.pendingMapInit = null; lanFlow.mapMismatch = 0;
+        lanFlow.deadHumanIds = {};
         try { lanOnCloseSide(); } catch (eSideStop) {}
         window.__ETC_LAN_STATE__ = { active: false };
         if (!keepRoom) lanNetDisconnected = false;
@@ -48978,8 +49459,8 @@ window.__ETC_BOOT__ = function () {
                 var q = lanGetBedsDoors(), out = { doors: [], beds: [], ghost: null, ais: [] };
                 for (var i = 0; i < 12; i++) {
                     var d = q.doors[i], b = q.beds[i];
-                    out.doors.push(d ? { lv: d.level, hp: d.bgy, max: d.mku, skin: d.cms && d.cms.skin, open: !!d.isOpen, umd: d.umd !== false, vis: d.cms ? d.cms.visible !== false : true, vuh: d.vuh } : null);
-                    out.beds.push(b ? { lv: b.level, skin: b.cms && b.cms.skin, open: !!b.isOpen, vuh: b.vuh, umd: b.umd } : null);
+                    out.doors.push(d ? { lv: d.level, hp: d.bgy, max: d.mku, skin: d.cms && d.cms.skin, open: !!d.isOpen, umd: d.umd !== false, vis: d.cms ? d.cms.visible !== false : true, vuh: d.vuh, x: Math.round(d.x), y: Math.round(d.y) } : null);
+                    out.beds.push(b ? { lv: b.level, skin: b.cms && b.cms.skin, open: !!b.isOpen, vuh: b.vuh, umd: b.umd, x: Math.round(b.x), y: Math.round(b.y), evy: !!(b.hxh && b.hxh.evy) } : null);
                 }
                 try {
                     var g = window.__ETC_YA__.hkr.xde;
@@ -49063,13 +49544,48 @@ window.__ETC_BOOT__ = function () {
                 __api.voiceToggle = lanVoiceToggle; __api.voiceStart = function () { if (lanVoice.recording || lanVoice.want) return lanVoiceStateSummary(); lanVoiceToggle(); return lanVoiceStateSummary(); }; __api.voiceStop = function () { lanVoiceStopAll(); return lanVoiceStateSummary(); }; __api.voiceState = lanVoiceStateSummary;
                 __api.voiceInject = function (b64, fakeFrom) { lanOnVoiceEvent(fakeFrom || "host", { pcm: b64, seq: 1 }); return lanVoiceStateSummary(); };
                 __api.setGift = function (to, amt) { lanGiftTo = String(to || ""); lanGiftAmount = Math.floor(Number(amt) || 0); lanRenderSide(); };
-                __api.wake = function () { try { var pp = window.__ETC_YA__.bcc.player; var yy = etcGetGameMap().nsd.yuf; if (pp && pp.bed && yy && typeof yy.ior === "function") { yy.ior(pp.bed); return true; } } catch (eWk) { return String(eWk); } return false; };
+                __api.wake = function () { return lanForceWakeLocal("测试：强制起床"); };
                 __api.move = function (dx, dy) { try { var yy2 = etcGetGameMap().nsd.yuf; if (yy2 && typeof yy2.ono === "function") { yy2.ono(Number(dx) || 0, Number(dy) || 0); return true; } } catch (eMv) { return String(eMv); } return false; };
                 __api.wallet = function (vuh) { try { var ww = fs.instance.wig.lui(vuh === undefined ? lanFlow.myVuh : vuh); return ww ? { g1: ww.gold1, g2: ww.gold2 } : null; } catch (eWl) { return String(eWl); } };
-                __api.labelInfo = function () { var out = []; for (var k in lanLabels) { var rc = lanLabels[k]; try { out.push({ vuh: Number(k), label: rc.label, x: rc.box.x, y: rc.box.y, vis: rc.box.visible }); } catch (eLi) {} } return out; };
+                __api.labelInfo = function () { var out = []; for (var k in lanLabels) { var rc = lanLabels[k]; try { var lh = lanHumanById(k); out.push({ id: k, vuh: lh ? Number(lh.vuh) : -1, label: rc.label, x: rc.box.x, y: rc.box.y, vis: rc.box.visible }); } catch (eLi) {} } return out; };
+                __api.spawn = function () { var p = window.__ETC_YA__ && window.__ETC_YA__.bcc && window.__ETC_YA__.bcc.player; return { id: lanFlow.myId, slot: lanFlow.mySlot, room: lanFlow.myVuh, spawn: { x: lanFlow.spawn.x, y: lanFlow.spawn.y }, localPos: p ? { x: Math.round(p.x), y: Math.round(p.y), bed: !!p.bed, vuh: p.vuh } : null, mapReady: !!lanFlow.mapReady, mapMismatch: lanFlow.mapMismatch || 0 }; };
+                __api.aiForceBed = function (vuh) {
+                    try {
+                        var sd = window.__ETC_YA__ && window.__ETC_YA__.cyf && window.__ETC_YA__.cyf.ovs;
+                        var yf2 = sd && sd.yfa; var b2 = lanGetBed(Number(vuh)); if (!yf2 || !b2) return null;
+                        for (var ai2 = 0; ai2 < yf2.player.length; ai2++) {
+                            var e2 = yf2.player[ai2]; if (!e2 || e2.__etcLanHuman) continue;
+                            e2.bed = b2; e2.vuh = Number(vuh); e2.tyd = Number(vuh); e2.xqp = true;
+                            if (yf2.bed) yf2.bed[ai2] = b2;
+                            if (yf2.target) yf2.target[ai2] = b2;
+                            if (yf2.path) yf2.path[ai2] = null;
+                            b2.isOpen = true;
+                            return { ok: true, i: ai2, name: e2.name, vuh: Number(vuh) };
+                        }
+                        return null;
+                    } catch (eAf) { return String(eAf); }
+                };
+                __api.aiInfo = function () { try { var sa = window.__ETC_YA__.cyf && window.__ETC_YA__.cyf.ovs; var y = sa && sa.yfa; if (!y || !Array.isArray(y.player)) return null; var out = []; for (var ai = 0; ai < y.player.length; ai++) { var e = y.player[ai]; if (!e) continue; var bt = (y.bed && y.bed[ai]) || null; var tg = (y.target && y.target[ai]) || null; out.push({ i: ai, name: e.name, human: !!e.__etcLanHuman, bedVuh: lanBedVuh(bt), targetVuh: lanBedVuh(tg ? (tg.few || tg) : null), vuh: Number(e.vuh), bed: !!e.bed, x: Math.round(e.x), y: Math.round(e.y) }); } return out; } catch (eAi) { return String(eAi); } };
+                __api.mapInfo = function () { var q = lanGetBedsDoors(), rooms = []; for (var mv = 0; mv < 12; mv++) { var mb = q.beds[mv], md = q.doors[mv]; if (mb && md) rooms.push({ vuh: mv, bed: { x: Math.round(mb.x), y: Math.round(mb.y) }, door: { x: Math.round(md.x), y: Math.round(md.y) } }); } return { mapReady: !!lanFlow.mapReady, mismatch: lanFlow.mapMismatch || 0, spawn: { x: lanFlow.spawn.x, y: lanFlow.spawn.y }, hash: lanFlow.serverMap ? String(lanFlow.serverMap.hash || "") : lanMapHash(rooms), rooms: rooms, serverMap: lanFlow.serverMap ? { id: lanFlow.serverMap.id, seed: lanFlow.serverMap.seed, spawn: lanFlow.serverMap.spawn, hash: lanFlow.serverMap.hash, rooms: lanFlow.serverMap.rooms } : null }; };
+                __api.chooseRoom = function (vuh, force) {
+                    try {
+                        var b = lanGetBed(Number(vuh)); if (!b) return { error: "bed not found", vuh: vuh };
+                        var p = window.__ETC_YA__.bcc.player; if (!p) return { error: "no player" };
+                        if (p.bed) return { error: "already in bed", vuh: p.vuh };
+                        var yf = window.__ETC_YA__.wgt && window.__ETC_YA__.wgt.nsd && window.__ETC_YA__.wgt.nsd.yuf;
+                        if (!yf) { try { yf = etcGetGameMap().nsd.yuf; } catch (eCy0) {} }
+                        if (!yf || typeof yf.jwa !== "function") return { error: "no yuf.jwa" };
+                        p.x = b.x + 60; p.y = b.y; lanClearMoveHistory(p);
+                        try {
+                            if (force && typeof yf.__etcLanOrigJwa === "function") { b.isOpen = false; yf.__etcLanOrigJwa.call(yf, b); }
+                            else yf.jwa(b);
+                        } catch (eCj) { return { error: String(eCj) }; }
+                        return { ok: !!p.bed, vuh: p.vuh, bed: !!p.bed, open: !!b.isOpen, x: Math.round(p.x), y: Math.round(p.y) };
+                    } catch (eC) { return { error: String(eC) }; }
+                };
                 __api.findYuf = function () { try { var yy3 = etcGetGameMap().nsd.yuf; return yy3 ? { keys: Object.keys(yy3).slice(0, 40), hasIor: typeof yy3.ior, hasOno: typeof yy3.ono, hasJwa: typeof yy3.jwa } : null; } catch (eFy) { return String(eFy); } };
                 __api.room = function () { return lanLastRoom; };
-                __api.state = function () { return { active: lanMatchActive, flowActive: lanFlow.active, myId: lanFlow.myId, myVuh: lanFlow.myVuh, isClient: lanFlow.isClient, humans: (lanFlow.humans || []).map(function (h) { return { id: h.id, name: h.name, vuh: h.vuh }; }), remotes: (lanFlow.remotes || []).map(function (r) { return { id: r.human.id, name: r.human.name, vuh: r.human.vuh, x: r.entity ? Math.round(r.entity.x) : 0, y: r.entity ? Math.round(r.entity.y) : 0, vis: r.entity && r.entity.zue ? r.entity.zue.visible : null, bed: !!(r.entity && r.entity.bed) }; }), leavePending: lanLeavePendingSelf, sideMode: lanSideMode, sideVisible: !!(lanSideLayer && lanSideLayer.visible), chat: lanChatLog.slice(-10) }; };
+                __api.state = function () { return { active: lanMatchActive, flowActive: lanFlow.active, myId: lanFlow.myId, myVuh: lanFlow.myVuh, mySlot: lanFlow.mySlot, isClient: lanFlow.isClient, spawn: { x: lanFlow.spawn.x, y: lanFlow.spawn.y }, mapReady: !!lanFlow.mapReady, mapMismatch: lanFlow.mapMismatch || 0, humans: (lanFlow.humans || []).map(function (h) { return { id: h.id, name: h.name, slot: h.slot, vuh: h.vuh, alive: h.alive !== false }; }), remotes: (lanFlow.remotes || []).map(function (r) { return { id: r.human.id, name: r.human.name, vuh: r.human.vuh, x: r.entity ? Math.round(r.entity.x) : 0, y: r.entity ? Math.round(r.entity.y) : 0, vis: r.entity && r.entity.zue ? r.entity.zue.visible : null, bed: !!(r.entity && r.entity.bed) }; }), leavePending: lanLeavePendingSelf, sideMode: lanSideMode, sideVisible: !!(lanSideLayer && lanSideLayer.visible), chat: lanChatLog.slice(-10) }; };
             }
         } catch (eApi) {}
     } catch (eTest) {}

@@ -128,6 +128,8 @@ function startLanCore(optsIn) {
     snapSeq: 0,
     players: {},            // host 端聚合的最新玩家状态 id -> state
     world: { ghost: null, rooms: {}, ais: [], humans: [] },
+    map: null,              // v44: 房主发布的服务端权威地图 {id,seed,spawn,rooms,hash,ready}
+    roomClaims: {},         // v44: 动态选房认领 vuh -> humanId（先到先得）
     sseClients: new Set(),
     evSeq: 0,
     evLog: [],              // v40: 只保留最新 1 条 snapshot + 最近少量事件，避免多帧快照占满内存
@@ -183,6 +185,7 @@ function startLanCore(optsIn) {
       members: S.members.map(function (m) { return Object.assign({}, m); }),
       maxMembers: MAX_MEMBERS,
       start: S.start,
+      map: S.map || (S.start && S.start.map) || null,
       pendingLeaves: S.mode === 'host' ? Object.keys(S.leaveReqs).map(function (k) { return Object.assign({}, S.leaveReqs[k]); }) : [],
       error: S.error,
       localIps: myLocalIp() === '127.0.0.1' ? [] : localIPv4List().filter(function (x) { return x !== '127.0.0.1'; })
@@ -470,6 +473,82 @@ function startLanCore(optsIn) {
         if (d.ghostActive !== undefined) S.world.ghostActive = !!d.ghostActive;
         if (d.wallets && typeof d.wallets === 'object') S.world.wallets = d.wallets;
       }
+    } else if (kind === 'mapInit') {
+      // v44: 只接受房主生成的服务端权威地图；队员端只能按此地图进入同一局
+      if (fromId !== 'host' || S.mode !== 'host' || !S.start) return;
+      const d = payload.data || {};
+      const rooms = Array.isArray(d.rooms) ? d.rooms : [];
+      if (!rooms.length || rooms.length > 24) return;
+      const cleanRooms = [];
+      for (let i = 0; i < rooms.length; i++) {
+        const r = rooms[i] || {};
+        const v = Math.floor(Number(r.vuh));
+        const bx = Number(r.bed && r.bed.x), by = Number(r.bed && r.bed.y);
+        const dx = Number(r.door && r.door.x), dy = Number(r.door && r.door.y);
+        if (!(v >= 0 && v < 24) || !isFinite(bx) || !isFinite(by) || !isFinite(dx) || !isFinite(dy)) return;
+        // 坐标限定在合理游戏世界范围内，防止异常数据把客户端实体传送到地图外
+        if (Math.abs(bx) > 20000 || Math.abs(by) > 20000 || Math.abs(dx) > 20000 || Math.abs(dy) > 20000) return;
+        cleanRooms.push({ vuh: v, bed: { x: Math.round(bx), y: Math.round(by) }, door: { x: Math.round(dx), y: Math.round(dy) } });
+      }
+      const sp = d.spawn || {};
+      const sx = Number(sp.x), sy = Number(sp.y);
+      const spawn = (isFinite(sx) && isFinite(sy) && sx > 200 && sx < 4000 && sy > 200 && sy < 4000) ? { x: Math.round(sx), y: Math.round(sy) } : { x: 2025, y: 1935 };
+      const mp = {
+        id: String(d.id || 'classic').slice(0, 24),
+        seed: Math.floor(Number(d.seed) || 1) >>> 0,
+        spawn: spawn,
+        rooms: cleanRooms,
+        hash: String(d.hash || '').slice(0, 48),
+        ready: true,
+        hostId: 'host',
+        ts: nowMs()
+      };
+      S.map = mp;
+      S.start.map = { id: mp.id, seed: mp.seed, spawn: mp.spawn, rooms: mp.rooms, hash: mp.hash, ready: true };
+      const ev = { type: 'evt', from: 'host', kind: 'mapInit', data: mp };
+      pushSse(ev);
+      broadcastTcp(ev);
+      pushSse({ type: 'roomState', room: roomSnapshot() });
+      log('map init', mp.id, 'rooms=' + mp.rooms.length, 'spawn=' + mp.spawn.x + ',' + mp.spawn.y, 'hash=' + mp.hash);
+    } else if (kind === 'roomClaim') {
+      // v44: 真人上床选房 → 服务端先到先得认领房间；房主端如发现该房间已被 AI 占用会发 roomClaimReject 回滚
+      if (S.mode !== 'host' || S.phase !== 'playing' || !S.start) return;
+      const d = payload.data || {};
+      const hs = S.start.humans || [];
+      if (!hs.some(function (h) { return h.id === fromId; })) return;
+      const vuh = Math.floor(Number(d.vuh));
+      if (!(vuh >= 0 && vuh < 24)) return;
+      const cur = S.roomClaims[vuh];
+      if (cur && cur !== fromId) {
+        const rej = { type: 'evt', from: 'host', kind: 'roomClaimRejected', data: { id: fromId, vuh: vuh, error: '该房间已被其他玩家选择' } };
+        pushSse(rej); broadcastTcp(rej);
+        return;
+      }
+      // 同一个真人不能同时占两个房间
+      for (const k of Object.keys(S.roomClaims)) {
+        if (S.roomClaims[k] === fromId && Number(k) !== vuh) delete S.roomClaims[k];
+      }
+      S.roomClaims[vuh] = fromId;
+      let hName = '';
+      for (let i = 0; i < hs.length; i++) if (hs[i].id === fromId) { hs[i].vuh = vuh; hName = hs[i].name || ''; }
+      const ev = { type: 'evt', from: 'host', kind: 'roomClaimed', data: { id: fromId, vuh: vuh, name: hName } };
+      pushSse(ev); broadcastTcp(ev);
+      pushSnapshotNow();
+    } else if (kind === 'roomClaimReject') {
+      // 房主端发现该房间实际已被 AI 躺占（或房主自己已上床），回滚这次认领
+      if (S.mode !== 'host' || S.phase !== 'playing' || !S.start) return;
+      if (fromId !== 'host') return;
+      const d = payload.data || {};
+      const vuh = Math.floor(Number(d.vuh));
+      const hid = String(d.id || '');
+      if (S.roomClaims[vuh] && S.roomClaims[vuh] === hid) {
+        delete S.roomClaims[vuh];
+        const hs = S.start.humans || [];
+        for (let i = 0; i < hs.length; i++) if (hs[i].id === hid) hs[i].vuh = -1;
+      }
+      const ev = { type: 'evt', from: 'host', kind: 'roomClaimRejected', data: { id: hid, vuh: vuh, error: String(d.error || '该房间已被占用，请重新选择空房间') } };
+      pushSse(ev); broadcastTcp(ev);
+      pushSnapshotNow();
     } else if (kind === 'evt') {
       const ev = { type: 'evt', from: fromId, kind: payload.name || payload.evt || 'event', data: payload.data || {} };
       pushSse(ev);
@@ -532,7 +611,8 @@ function startLanCore(optsIn) {
       t: nowMs(),
       players: S.players,
       world: S.world,
-      humans: S.start ? S.start.humans : []
+      humans: S.start ? S.start.humans : [],
+      map: S.map || null
     };
     pushSse(snap);
     for (const c of S.tcpClients.values()) sendLine(c.socket, snap);
@@ -608,15 +688,15 @@ function startLanCore(optsIn) {
       const waiting = S.members.filter(function (m) { return !m.host && !m.ready; }).map(function (m) { return m.name; });
       return { ok: false, error: '还有玩家未准备：' + waiting.join('、') };
     }
-    // 槽位按加入顺序：房主 0，其他 1..n-1；每个真人一个固定房间 vuh = slot
+    // v44: slot 只表示座位/身份；真人初始 vuh=-1（未选房），全部从地图中央集合点出生后自由选房
     S.members.forEach(function (m, idx) { m.slot = idx; });
     const humans = S.members.map(function (m) {
-      return { id: m.id, name: m.name, slot: m.slot, vuh: m.slot };
+      return { id: m.id, name: m.name, slot: m.slot, vuh: -1 };
     });
     const start = {
       seq: Math.max(nowMs(), ((S.start && S.start.seq) || 0) + 1),
       startedAt: nowMs(),
-      map: 0,
+      map: { id: 'classic', seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0, spawn: { x: 2025, y: 1935 }, rooms: [], hash: '', ready: false },
       mode: 'normal',
       hostId: 'host',
       hostName: S.hostName,
@@ -624,13 +704,15 @@ function startLanCore(optsIn) {
       humans: humans
     };
     S.start = start;
+    S.map = null;
+    S.roomClaims = {};
     S.phase = 'playing';
     S.leaveReqs = {};
     S.chatLog = [];
     S.players = {};
     S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
     S.snapSeq = 0;
-    log('match started', S.code, humans.map(function (h) { return h.name + '->' + h.vuh; }).join(','));
+    log('match started', S.code, humans.map(function (h) { return h.name + '#slot' + h.slot + '->vuh' + h.vuh; }).join(','));
     const snap = roomSnapshot();
     pushSse({ type: 'start', start: start, room: snap });
     pushSse({ type: 'roomState', room: snap });
@@ -648,6 +730,8 @@ function startLanCore(optsIn) {
     S.leaveReqs = {};
     S.chatLog = [];
     S.start = null;
+    S.map = null;
+    S.roomClaims = {};
     S.players = {};
     S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
     S.snapSeq = 0;
@@ -677,6 +761,8 @@ function startLanCore(optsIn) {
     S.leaveReqs = {};
     S.chatLog = [];
     S.start = null;
+    S.map = null;
+    S.roomClaims = {};
     S.players = {};
     S.world = { ghost: null, rooms: {}, ais: [], humans: [] };
     S.evLog = []; S.evBytes = 0;
