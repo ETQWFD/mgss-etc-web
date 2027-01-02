@@ -42227,7 +42227,7 @@ window.__ETC_BOOT__ = function () {
             }
         }
     }
-    var ETC_BUILD_VERSION = 42;
+    var ETC_BUILD_VERSION = 44;
     var updateDialogLayer = null, lastAutoUpdateTry = 0;
     function showUpdateDialog(opts) {
         refreshStage();
